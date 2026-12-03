@@ -253,6 +253,19 @@ async function main() {
   check("a deferred job keeps its attempts", deferred?.attempts === failedJob.attempts);
   await repos.settings.set(AI_HOURLY_LIMIT_KEY, "1000");
 
+  // No model connected at all: the work waits instead of being given up on,
+  // and "Process now" after adding a key makes it due again immediately.
+  const noModel = await gatewayWith(repos, { llm: null });
+  const waitingNote = await training.addNote({ text: "Ask what a single no-show costs them before you mention the subscription price at all." });
+  const noModelHandlers = { process_item: async (job: SalesJob) => processTrainingItem({ ...pipelineDeps, gateway: noModel }, String(job.payload.itemId)) };
+  const noModelRun = await queue.runDue({ workerId: "test", handlers: noModelHandlers, limit: 5 });
+  check("with no AI model, work waits rather than dying", noModelRun.deferred === 1 && noModelRun.dead === 0, JSON.stringify(noModelRun));
+  const waitingItem = await sales.training.getItem(waitingNote.ok ? waitingNote.itemId! : "");
+  check("the item says what it is waiting for", waitingItem?.status === "queued" && (waitingItem.error ?? "").includes("ANTHROPIC_API_KEY"));
+  check("releasing waiting work makes it due now", (await queue.releaseWaiting()) >= 1);
+  const resumed = await queue.runDue({ workerId: "test", handlers, limit: 5 });
+  check("once a model exists it is processed", resumed.succeeded >= 1 && (await sales.training.getItem(waitingItem!.id))?.status === "processed", JSON.stringify(resumed));
+
   const first = await queue.enqueue("propose_techniques", { x: 1 }, { dedupeKey: "same" });
   const second = await queue.enqueue("propose_techniques", { x: 2 }, { dedupeKey: "same" });
   check("a live job with the same key is not duplicated", first.created && !second.created && second.job.id === first.job.id);

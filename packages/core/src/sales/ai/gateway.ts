@@ -130,7 +130,7 @@ export class AiGateway {
     let canSpend = true;
     if (capMicros === 0) {
       canSpend = false;
-      explanation = "No AI spending cap is set, so no paid AI calls will run. Set a monthly cap on the AI Sales Agent page.";
+      explanation = "No AI spending cap is set, so no paid AI calls will run. Set a monthly AI budget under “What is connected” on the Sales Training page.";
     } else if (remainingMicros <= 0) {
       canSpend = false;
       explanation = "This month's AI spending cap has been reached. Raise it, or work resumes on the 1st.";
@@ -195,7 +195,7 @@ export class AiGateway {
 
   async generateJson<T>(request: LlmJsonRequest, refId?: string): Promise<LlmJsonResult<T>> {
     const llm = this.deps.llm;
-    if (!llm) throw new AiUnavailableError(this.deps.llmExplanation ?? "No AI model is connected.", "not_configured");
+    if (!llm) throw new AiUnavailableError(this.deps.llmExplanation ?? "No AI model is connected. Set ANTHROPIC_API_KEY (or SALES_AI_PROVIDER=openai with OPENAI_API_KEY).", "not_configured");
     await this.assertCanSpend();
     try {
       const result = await llm.generateJson<T>(request);

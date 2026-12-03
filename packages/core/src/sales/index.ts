@@ -12,3 +12,4 @@ export * from "./training/documentText";
 export * from "./training/extraction";
 export * from "./training/trainingService";
 export * from "./training/pipeline";
+export * from "./context";

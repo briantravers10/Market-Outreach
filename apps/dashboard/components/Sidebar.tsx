@@ -19,6 +19,15 @@ const LINKS = [
 ];
 
 /**
+ * The Trellis Sales AI: training the agent, what it knows, and the drafts it
+ * writes for approval. Grouped so it is obvious these pages work together.
+ */
+const SALES_LINKS = [
+  { href: "/sales/training", label: "Sales Training" },
+  { href: "/sales/knowledge", label: "Sales Knowledge Base" },
+];
+
+/**
  * Destinations whose tag depends on what is actually configured.
  *
  * These used to be the literal strings "Dry run" and "Off" under a heading
@@ -97,6 +106,21 @@ export function Sidebar({ userEmail, integrations }: { userEmail: string | null;
       <div className="sidebar-panel" id={navId}>
         <div className="sidebar-section">
           {LINKS.map((link) => (
+            <Link
+              key={link.href}
+              href={link.href}
+              onClick={close}
+              aria-current={isActive(link.href) ? "page" : undefined}
+              className={`sidebar-link ${isActive(link.href) ? "active" : ""}`}
+            >
+              {link.label}
+            </Link>
+          ))}
+        </div>
+
+        <div className="sidebar-section">
+          <div className="sidebar-heading">Sales AI</div>
+          {SALES_LINKS.map((link) => (
             <Link
               key={link.href}
               href={link.href}

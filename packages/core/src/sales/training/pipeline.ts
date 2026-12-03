@@ -235,7 +235,7 @@ export async function processTrainingItem(deps: TrainingPipelineDeps, itemId: st
     return `${created} technique(s) added for review.`;
   } catch (error) {
     const message = errorMessage(error);
-    const deferred = error instanceof AiUnavailableError && error.reason !== "not_configured";
+    const deferred = error instanceof AiUnavailableError;
     await save({ status: deferred ? "queued" : "failed", error: message });
     await repos.training.refreshSourceCounters(item.sourceId);
     if (!deferred) {

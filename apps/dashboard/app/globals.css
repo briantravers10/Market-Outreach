@@ -1702,3 +1702,12 @@ input:disabled, textarea:disabled, select:disabled { opacity: 0.5; cursor: not-a
 }
 .voice-check input { margin-top: 3px; accent-color: var(--accent); }
 .voice-check .muted { font-size: 12.5px; }
+
+/* ---------------------------------------------------------------------------
+   Sales AI
+   A checkbox with a sentence beside it. Inputs are full-width elsewhere, which
+   stretched the box across half the form.
+   --------------------------------------------------------------------------- */
+.check-row { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; margin-bottom: 12px; }
+.check-row input[type="checkbox"] { width: auto; flex: 0 0 auto; margin-top: 3px; }
+.sales-pre { white-space: pre-wrap; font-size: 13.5px; line-height: 1.55; margin: 0; }

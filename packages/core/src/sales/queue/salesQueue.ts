@@ -132,7 +132,10 @@ export class SalesQueue {
         summary.details.push({ id: job.id, kind: job.kind, outcome: "succeeded" });
       } catch (error) {
         const message = errorMessage(error).slice(0, 1000);
-        if (error instanceof AiUnavailableError && error.reason !== "not_configured") {
+        // No model connected, over budget, or over the hourly limit: none of
+        // these are the job's fault, so it waits (attempt refunded) and resumes
+        // by itself once a key is added or the limit resets.
+        if (error instanceof AiUnavailableError) {
           await this.repo.update({
             ...job,
             status: "queued",
@@ -148,7 +151,7 @@ export class SalesQueue {
           // Every other AI job would hit the same wall; stop claiming them.
           break;
         }
-        if (job.attempts >= job.maxAttempts || error instanceof AiUnavailableError) {
+        if (job.attempts >= job.maxAttempts) {
           await this.finish(job, "dead", message);
           summary.dead += 1;
           summary.details.push({ id: job.id, kind: job.kind, outcome: `dead: ${message}` });
@@ -171,6 +174,18 @@ export class SalesQueue {
   }
 
   /** Puts a dead or failed job back in the queue with a fresh set of attempts. */
+  /**
+   * Makes waiting jobs due now. Used by "Process now" after the owner adds a
+   * key or raises the budget, so they do not wait out the hour. A job that is
+   * still blocked simply defers again without spending anything.
+   */
+  async releaseWaiting(limit = 200): Promise<number> {
+    const nowIso = this.now().toISOString();
+    const waiting = (await this.repo.list({ status: "queued", limit })).filter((j) => j.runAfter > nowIso && j.lastError);
+    for (const job of waiting) await this.repo.update({ ...job, runAfter: nowIso, updatedAt: nowIso });
+    return waiting.length;
+  }
+
   async retry(id: string): Promise<SalesJob | null> {
     const job = await this.repo.get(id);
     if (!job || (job.status !== "dead" && job.status !== "failed" && job.status !== "cancelled")) return job;
