@@ -1,0 +1,614 @@
+/**
+ * Trellis Sales AI — domain types and storage ports.
+ *
+ * Two agents share this model:
+ *
+ *   Sales Training Agent  — turns training sources (Instagram accounts, posts,
+ *                           uploads, notes) into techniques in the knowledge base.
+ *   Sales Response Agent  — reads approved techniques plus Trellis product facts
+ *                           and drafts replies to customers for approval.
+ *
+ * The storage ports are implemented once in packages/db against the shared
+ * SqlClient, so SQLite (dev/tests) and Postgres (Supabase) run the same SQL.
+ */
+
+// ---------------------------------------------------------------------------
+// Training sources and items
+// ---------------------------------------------------------------------------
+
+export type TrainingSourceKind =
+  | "instagram_account"
+  | "instagram_post"
+  | "video_upload"
+  | "document_upload"
+  | "image_upload"
+  | "transcript"
+  | "manual_note";
+
+export type TrainingSourceStatus = "pending" | "active" | "error" | "needs_connection" | "manual_only";
+
+export interface TrainingSource {
+  id: string;
+  kind: TrainingSourceKind;
+  label: string;
+  url: string | null;
+  instagramUsername: string | null;
+  enabled: boolean;
+  /** The owner confirmed they may download this account's media for transcription. */
+  allowMediaDownload: boolean;
+  status: TrainingSourceStatus;
+  lastCheckedAt: string | null;
+  lastSuccessAt: string | null;
+  lastError: string | null;
+  itemsFound: number;
+  itemsProcessed: number;
+  itemsFailed: number;
+  notes: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type TrainingItemKind = "post" | "reel" | "video" | "image" | "document" | "transcript" | "note";
+
+export type TrainingItemStatus =
+  | "pending"
+  | "queued"
+  | "transcribing"
+  | "extracting"
+  | "processed"
+  | "skipped"
+  | "failed"
+  | "needs_input";
+
+/**
+ * How much of the original the system actually read.
+ *
+ * Shown beside every item because "processed" on a Reel whose audio we never
+ * heard means something very different from "processed" on a full transcript.
+ */
+export type TrainingCoverage =
+  | "unknown"
+  | "caption_only"
+  | "caption_and_transcript"
+  | "transcript"
+  | "document_text"
+  | "image_text"
+  | "manual_text";
+
+export interface TrainingItem {
+  id: string;
+  sourceId: string;
+  dedupeKey: string;
+  kind: TrainingItemKind;
+  title: string | null;
+  externalId: string | null;
+  permalink: string | null;
+  caption: string | null;
+  mediaType: string | null;
+  mediaUrl: string | null;
+  storagePath: string | null;
+  mimeType: string | null;
+  sizeBytes: number | null;
+  publishedAt: string | null;
+  transcript: string | null;
+  visualNotes: string | null;
+  extractedText: string | null;
+  contentHash: string | null;
+  status: TrainingItemStatus;
+  coverage: TrainingCoverage;
+  error: string | null;
+  attempts: number;
+  techniquesCreated: number;
+  metadata: Record<string, unknown>;
+  createdAt: string;
+  updatedAt: string;
+  processedAt: string | null;
+}
+
+// ---------------------------------------------------------------------------
+// Knowledge base
+// ---------------------------------------------------------------------------
+
+export const TECHNIQUE_CATEGORIES = [
+  "cold_outreach",
+  "objection_handling",
+  "pricing_objections",
+  "competitor_objections",
+  "customer_psychology",
+  "negotiation",
+  "follow_ups",
+  "closing",
+  "lead_qualification",
+  "booking_demos",
+  "email_communication",
+  "text_communication",
+] as const;
+
+export type TechniqueCategory = (typeof TECHNIQUE_CATEGORIES)[number];
+
+export const CATEGORY_LABELS: Record<TechniqueCategory, string> = {
+  cold_outreach: "Cold outreach",
+  objection_handling: "Objection handling",
+  pricing_objections: "Pricing objections",
+  competitor_objections: "Competitor objections",
+  customer_psychology: "Customer psychology",
+  negotiation: "Negotiation",
+  follow_ups: "Follow-ups",
+  closing: "Closing techniques",
+  lead_qualification: "Lead qualification",
+  booking_demos: "Booking demonstrations",
+  email_communication: "Email communication",
+  text_communication: "Text communication",
+};
+
+export type TechniqueStatus = "pending_review" | "approved" | "rejected" | "disabled";
+
+export type TechniqueOrigin = "extracted" | "manual" | "proposed";
+
+export interface TechniquePerformance {
+  timesUsed: number;
+  timesApproved: number;
+  timesEdited: number;
+  timesRejected: number;
+  replies: number;
+  positiveReplies: number;
+  meetingsBooked: number;
+  demosBooked: number;
+  conversions: number;
+}
+
+export interface SalesTechnique extends TechniquePerformance {
+  id: string;
+  name: string;
+  category: TechniqueCategory;
+  explanation: string;
+  whyItWorks: string;
+  exampleObjection: string;
+  recommendedResponse: string;
+  alternativeResponses: string[];
+  whenToUse: string;
+  whenNotToUse: string;
+  channels: Array<"email" | "sms">;
+  tags: string[];
+  status: TechniqueStatus;
+  origin: TechniqueOrigin;
+  sourceId: string | null;
+  sourceItemId: string | null;
+  sourceLabel: string | null;
+  sourceUrl: string | null;
+  sourceExcerpt: string | null;
+  contentHash: string;
+  embedding: number[] | null;
+  embeddingModel: string | null;
+  createdAt: string;
+  updatedAt: string;
+  reviewedAt: string | null;
+  reviewedBy: string | null;
+}
+
+export interface TechniqueFilter {
+  status?: TechniqueStatus | TechniqueStatus[];
+  category?: TechniqueCategory;
+  sourceId?: string;
+  text?: string;
+  limit?: number;
+  offset?: number;
+}
+
+// ---------------------------------------------------------------------------
+// Trellis product knowledge
+// ---------------------------------------------------------------------------
+
+export const PRODUCT_SECTIONS = [
+  "features",
+  "pricing",
+  "target_industries",
+  "integrations",
+  "faq",
+  "competitive_advantages",
+  "limitations",
+  "approved_offers",
+  "approved_claims",
+] as const;
+
+export type ProductSection = (typeof PRODUCT_SECTIONS)[number];
+
+export const PRODUCT_SECTION_LABELS: Record<ProductSection, string> = {
+  features: "Product features",
+  pricing: "Pricing",
+  target_industries: "Target industries",
+  integrations: "Integrations",
+  faq: "Frequently asked questions",
+  competitive_advantages: "Competitive advantages",
+  limitations: "Product limitations",
+  approved_offers: "Approved sales offers",
+  approved_claims: "Approved product claims",
+};
+
+export type ProductEntryStatus = "active" | "draft" | "archived";
+
+export interface ProductKnowledgeEntry {
+  id: string;
+  section: ProductSection;
+  title: string;
+  body: string;
+  status: ProductEntryStatus;
+  version: number;
+  embedding: number[] | null;
+  embeddingModel: string | null;
+  updatedBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ProductKnowledgeVersion {
+  id: string;
+  entryId: string;
+  version: number;
+  section: ProductSection;
+  title: string;
+  body: string;
+  status: ProductEntryStatus;
+  changedBy: string | null;
+  changedAt: string;
+}
+
+// ---------------------------------------------------------------------------
+// Jobs
+// ---------------------------------------------------------------------------
+
+export type SalesJobKind =
+  | "process_item"
+  | "sync_instagram_source"
+  | "embed_technique"
+  | "embed_product_entry"
+  | "poll_mailbox"
+  | "generate_draft"
+  | "propose_techniques";
+
+export type SalesJobStatus = "queued" | "running" | "succeeded" | "failed" | "dead" | "cancelled";
+
+export interface SalesJob {
+  id: string;
+  kind: SalesJobKind;
+  payload: Record<string, unknown>;
+  status: SalesJobStatus;
+  priority: number;
+  attempts: number;
+  maxAttempts: number;
+  runAfter: string;
+  lockedUntil: string | null;
+  lockedBy: string | null;
+  dedupeKey: string | null;
+  lastError: string | null;
+  result: string | null;
+  createdAt: string;
+  updatedAt: string;
+  finishedAt: string | null;
+}
+
+// ---------------------------------------------------------------------------
+// Drafts, outcomes, opt-outs, proposals
+// ---------------------------------------------------------------------------
+
+export type DraftStatus = "pending" | "saved" | "approved" | "sent" | "send_failed" | "rejected" | "superseded";
+
+export type DraftGenerator = "ai" | "template";
+
+export interface TechniqueReference {
+  id: string;
+  name: string;
+  category: TechniqueCategory;
+  sourceLabel: string | null;
+  sourceUrl: string | null;
+}
+
+export interface ProductFactReference {
+  id: string;
+  section: ProductSection;
+  title: string;
+}
+
+export interface SalesDraft {
+  id: string;
+  /** The outbound Communications Centre row this draft is stored as. */
+  communicationId: string | null;
+  inboundCommunicationId: string | null;
+  threadKey: string | null;
+  leadId: string | null;
+  channel: "email" | "sms";
+  recipient: string;
+  recipientName: string | null;
+  businessName: string | null;
+  mailboxAccountId: string | null;
+  subject: string | null;
+  body: string;
+  /** What the AI first wrote. Compared with `body` to learn from the owner's edits. */
+  originalBody: string;
+  intent: string | null;
+  sentiment: string | null;
+  objections: string[];
+  buyingSignals: string[];
+  optOut: boolean;
+  nextAction: string | null;
+  explanation: string | null;
+  techniquesUsed: TechniqueReference[];
+  productFactsUsed: ProductFactReference[];
+  warnings: string[];
+  generator: DraftGenerator;
+  model: string | null;
+  status: DraftStatus;
+  feedback: "positive" | "negative" | null;
+  feedbackNote: string | null;
+  revisionOf: string | null;
+  revisionInstruction: string | null;
+  createdAt: string;
+  updatedAt: string;
+  decidedAt: string | null;
+}
+
+export type OutcomeKind =
+  | "reply_received"
+  | "positive_reply"
+  | "negative_reply"
+  | "meeting_booked"
+  | "demo_booked"
+  | "converted"
+  | "not_interested"
+  | "opted_out";
+
+export interface SalesOutcome {
+  id: string;
+  kind: OutcomeKind;
+  leadId: string | null;
+  threadKey: string | null;
+  draftId: string | null;
+  communicationId: string | null;
+  channel: "email" | "sms" | null;
+  industry: string | null;
+  techniqueIds: string[];
+  recordedBy: "system" | "owner";
+  notes: string | null;
+  occurredAt: string;
+  createdAt: string;
+}
+
+export interface OptOut {
+  id: string;
+  channel: "email" | "sms";
+  address: string;
+  leadId: string | null;
+  reason: string;
+  sourceCommunicationId: string | null;
+  createdBy: string;
+  createdAt: string;
+}
+
+export type ProposalKind = "new_technique" | "technique_update" | "product_update";
+
+export interface SalesProposal {
+  id: string;
+  kind: ProposalKind;
+  targetId: string | null;
+  title: string;
+  payload: Record<string, unknown>;
+  rationale: string;
+  evidence: string[];
+  status: "open" | "accepted" | "dismissed";
+  createdAt: string;
+  decidedAt: string | null;
+  decidedBy: string | null;
+}
+
+export interface MessageMeta {
+  communicationId: string;
+  threadKey: string;
+  mailboxAccountId: string | null;
+  provider: string;
+  externalId: string | null;
+  externalThreadId: string | null;
+  rfcMessageId: string | null;
+  createdAt: string;
+}
+
+export type IntegrationProvider = "gmail" | "outlook" | "instagram";
+
+export interface IntegrationAccount {
+  id: string;
+  provider: IntegrationProvider;
+  accountEmail: string | null;
+  displayName: string | null;
+  externalUserId: string | null;
+  encryptedRefreshToken: string | null;
+  encryptedAccessToken: string | null;
+  accessExpiresAt: string | null;
+  scopes: string | null;
+  status: "connected" | "error" | "disconnected";
+  lastSyncAt: string | null;
+  syncCursor: string | null;
+  lastError: string | null;
+  metadata: Record<string, unknown>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AiUsageRecord {
+  id: string;
+  purpose: string;
+  provider: string;
+  model: string;
+  inputTokens: number;
+  outputTokens: number;
+  /** Non-token units: audio seconds for transcription. */
+  units: number;
+  /** Millionths of a US dollar. */
+  costMicros: number;
+  ok: boolean;
+  error: string | null;
+  refId: string | null;
+  createdAt: string;
+}
+
+export type SalesActor = "training_agent" | "response_agent" | "owner" | "system";
+
+export interface SalesActivity {
+  id: string;
+  actor: SalesActor;
+  action: string;
+  level: "info" | "warn" | "error";
+  subjectType: string | null;
+  subjectId: string | null;
+  detail: string;
+  createdAt: string;
+}
+
+// ---------------------------------------------------------------------------
+// Storage ports
+// ---------------------------------------------------------------------------
+
+export interface TrainingRepository {
+  createSource(source: TrainingSource): Promise<TrainingSource>;
+  updateSource(source: TrainingSource): Promise<TrainingSource>;
+  getSource(id: string): Promise<TrainingSource | null>;
+  findInstagramAccount(username: string): Promise<TrainingSource | null>;
+  listSources(filter?: { enabled?: boolean; kind?: TrainingSourceKind }): Promise<TrainingSource[]>;
+  deleteSource(id: string): Promise<void>;
+
+  /** Inserts unless the dedupe key is already present. Returns null for a duplicate. */
+  insertItemIfNew(item: TrainingItem): Promise<TrainingItem | null>;
+  updateItem(item: TrainingItem): Promise<TrainingItem>;
+  getItem(id: string): Promise<TrainingItem | null>;
+  getItemByDedupeKey(key: string): Promise<TrainingItem | null>;
+  findItemByContentHash(hash: string, excludeId?: string): Promise<TrainingItem | null>;
+  listItems(filter?: { sourceId?: string; status?: TrainingItemStatus; limit?: number }): Promise<TrainingItem[]>;
+  countItems(filter?: { sourceId?: string; status?: TrainingItemStatus }): Promise<number>;
+  /** Recomputes found/processed/failed counters on the source from its items. */
+  refreshSourceCounters(sourceId: string): Promise<void>;
+}
+
+export interface TechniqueRepository {
+  /** Inserts unless the content hash already exists. Returns the existing row for a duplicate. */
+  insertIfNew(technique: SalesTechnique): Promise<{ technique: SalesTechnique; created: boolean }>;
+  update(technique: SalesTechnique): Promise<SalesTechnique>;
+  get(id: string): Promise<SalesTechnique | null>;
+  list(filter?: TechniqueFilter): Promise<SalesTechnique[]>;
+  count(filter?: TechniqueFilter): Promise<number>;
+  delete(id: string): Promise<void>;
+  /** Atomic counter increments, so concurrent feedback cannot lose an update. */
+  incrementPerformance(id: string, field: keyof TechniquePerformance, by?: number): Promise<void>;
+}
+
+export interface ProductKnowledgeRepository {
+  create(entry: ProductKnowledgeEntry): Promise<ProductKnowledgeEntry>;
+  /** Writes the new version and archives the previous wording in history. */
+  update(entry: ProductKnowledgeEntry, changedBy: string | null): Promise<ProductKnowledgeEntry>;
+  get(id: string): Promise<ProductKnowledgeEntry | null>;
+  list(filter?: { section?: ProductSection; status?: ProductEntryStatus | ProductEntryStatus[] }): Promise<ProductKnowledgeEntry[]>;
+  history(entryId: string): Promise<ProductKnowledgeVersion[]>;
+  delete(id: string): Promise<void>;
+}
+
+export interface SalesJobRepository {
+  enqueue(job: SalesJob): Promise<{ job: SalesJob; created: boolean }>;
+  /** Leases up to `limit` due jobs to `workerId`. Never returns a job another worker holds. */
+  claimDue(workerId: string, now: string, leaseSeconds: number, limit: number, kinds?: SalesJobKind[]): Promise<SalesJob[]>;
+  update(job: SalesJob): Promise<SalesJob>;
+  get(id: string): Promise<SalesJob | null>;
+  list(filter?: { status?: SalesJobStatus | SalesJobStatus[]; kind?: SalesJobKind; limit?: number }): Promise<SalesJob[]>;
+  countByStatus(): Promise<Record<string, number>>;
+}
+
+export interface DraftRepository {
+  create(draft: SalesDraft): Promise<SalesDraft>;
+  update(draft: SalesDraft): Promise<SalesDraft>;
+  get(id: string): Promise<SalesDraft | null>;
+  list(filter?: { status?: DraftStatus | DraftStatus[]; leadId?: string; inboundCommunicationId?: string; limit?: number }): Promise<SalesDraft[]>;
+  count(filter?: { status?: DraftStatus | DraftStatus[]; since?: string }): Promise<number>;
+}
+
+export interface OutcomeRepository {
+  record(outcome: SalesOutcome): Promise<SalesOutcome>;
+  list(filter?: { kind?: OutcomeKind; leadId?: string; since?: string; limit?: number }): Promise<SalesOutcome[]>;
+  countByKind(since?: string): Promise<Record<string, number>>;
+}
+
+export interface OptOutRepository {
+  add(optOut: OptOut): Promise<OptOut>;
+  find(channel: "email" | "sms", address: string): Promise<OptOut | null>;
+  list(limit?: number): Promise<OptOut[]>;
+  remove(id: string): Promise<void>;
+}
+
+export interface ProposalRepository {
+  create(proposal: SalesProposal): Promise<SalesProposal>;
+  update(proposal: SalesProposal): Promise<SalesProposal>;
+  get(id: string): Promise<SalesProposal | null>;
+  list(filter?: { status?: SalesProposal["status"]; limit?: number }): Promise<SalesProposal[]>;
+}
+
+export interface MessageMetaRepository {
+  upsert(meta: MessageMeta): Promise<void>;
+  get(communicationId: string): Promise<MessageMeta | null>;
+  findByExternal(provider: string, externalId: string): Promise<MessageMeta | null>;
+  listThread(threadKey: string): Promise<MessageMeta[]>;
+  /** Most recent thread key used with this address, so a reply joins its conversation. */
+  latestThreadForAddress(address: string): Promise<string | null>;
+}
+
+export interface IntegrationAccountRepository {
+  upsert(account: IntegrationAccount): Promise<IntegrationAccount>;
+  get(id: string): Promise<IntegrationAccount | null>;
+  list(provider?: IntegrationProvider): Promise<IntegrationAccount[]>;
+  delete(id: string): Promise<void>;
+}
+
+export interface AiUsageRepository {
+  record(usage: AiUsageRecord): Promise<void>;
+  /** Total estimated spend, in micro-dollars, since an instant. */
+  spentSince(since: string): Promise<number>;
+  callsSince(since: string): Promise<number>;
+  summarize(since: string): Promise<Array<{ purpose: string; calls: number; costMicros: number }>>;
+}
+
+export interface SalesActivityRepository {
+  log(entry: SalesActivity): Promise<void>;
+  list(filter?: { actor?: SalesActor; level?: SalesActivity["level"]; limit?: number }): Promise<SalesActivity[]>;
+}
+
+/** Lead fields the response agent and inbound matching need, read straight from `leads`. */
+export interface LeadSnapshot {
+  id: string;
+  businessName: string;
+  industry: string;
+  city: string;
+  state: string;
+  email: string | null;
+  phone: string | null;
+  website: string | null;
+  bookingMethod: string | null;
+  bookingProvider: string | null;
+  prospectScore: number | null;
+  notes: string | null;
+}
+
+export interface SalesLeadLookup {
+  findByEmail(email: string): Promise<LeadSnapshot[]>;
+  findByPhoneDigits(lastTen: string): Promise<LeadSnapshot[]>;
+  get(id: string): Promise<LeadSnapshot | null>;
+}
+
+export interface SalesRepositories {
+  training: TrainingRepository;
+  techniques: TechniqueRepository;
+  product: ProductKnowledgeRepository;
+  jobs: SalesJobRepository;
+  drafts: DraftRepository;
+  outcomes: OutcomeRepository;
+  optOuts: OptOutRepository;
+  proposals: ProposalRepository;
+  messageMeta: MessageMetaRepository;
+  integrations: IntegrationAccountRepository;
+  aiUsage: AiUsageRepository;
+  activity: SalesActivityRepository;
+  leads: SalesLeadLookup;
+}

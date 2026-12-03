@@ -4,6 +4,7 @@ import { defaultDbPath } from "./paths";
 import { createPostgresClient, createSqliteClient, type SqlClient } from "./sqlClient";
 import { SqliteLeadsRepository } from "./repositories/leadsRepo";
 import { SqlCommunicationsRepository } from "./repositories/commsRepo";
+import { createSalesRepositories } from "./repositories/salesRepo";
 import { SqliteJobsRepository } from "./repositories/jobsRepo";
 import { SqliteCampaignsRepository } from "./repositories/campaignsRepo";
 import { SqliteCrmRepository } from "./repositories/crmRepo";
@@ -86,8 +87,10 @@ export function createRepositories(dbPath?: string): Repositories {
     reports: createReportsRepo(db),
     scheduledTasks: createScheduledTasksRepo(db),
     communications: new SqlCommunicationsRepository(db),
+    sales: createSalesRepositories(db),
   };
 }
 export { SqliteLeadsRepository } from "./repositories/leadsRepo";
 export { SqlDirectoryIndexRepository } from "./repositories/directoryIndexRepo";
 export { SqlCommunicationsRepository } from "./repositories/commsRepo";
+export { createSalesRepositories } from "./repositories/salesRepo";

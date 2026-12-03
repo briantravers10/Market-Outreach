@@ -1,0 +1,411 @@
+import { randomUUID } from "node:crypto";
+import type { SalesQueue } from "../queue/salesQueue";
+import type {
+  SalesRepositories,
+  TrainingCoverage,
+  TrainingItem,
+  TrainingItemKind,
+  TrainingSource,
+  TrainingSourceKind,
+} from "../types";
+import { logSalesActivity, sha256 } from "../util";
+import { classifyUpload, extractUploadText } from "./documentText";
+import type { FileStore } from "./fileStore";
+import { parseInstagramInput } from "./instagramUrls";
+
+/**
+ * Everything the owner can add on the Sales Training page.
+ *
+ * Each method records what was added and queues the work; none of them does
+ * the slow part (download, transcribe, extract) inline. That happens in the
+ * queue worker, so adding a source returns at once and the page never waits
+ * on a model.
+ */
+
+export const MAX_DIRECT_UPLOAD_BYTES = 4 * 1024 * 1024;
+export const MAX_UPLOAD_BYTES = 200 * 1024 * 1024;
+
+export interface TrainingServiceDeps {
+  repos: SalesRepositories;
+  queue: SalesQueue;
+  fileStore: FileStore | null;
+  /** Whether an Instagram professional account is connected (Business Discovery is possible). */
+  instagramConnected: boolean;
+  now?: () => Date;
+}
+
+export type AddResult =
+  | { ok: true; message: string; sourceId: string; itemId?: string; duplicate?: boolean }
+  | { ok: false; message: string };
+
+function itemKindForUpload(kind: ReturnType<typeof classifyUpload>): TrainingItemKind {
+  if (kind === "video" || kind === "audio") return "video";
+  if (kind === "image") return "image";
+  if (kind === "subtitle") return "transcript";
+  return "document";
+}
+
+function sourceKindForUpload(kind: ReturnType<typeof classifyUpload>): TrainingSourceKind {
+  if (kind === "video" || kind === "audio") return "video_upload";
+  if (kind === "image") return "image_upload";
+  if (kind === "subtitle") return "transcript";
+  return "document_upload";
+}
+
+export class TrainingService {
+  private readonly now: () => Date;
+
+  constructor(private readonly deps: TrainingServiceDeps) {
+    this.now = deps.now ?? (() => new Date());
+  }
+
+  private newSource(kind: TrainingSourceKind, label: string, extra: Partial<TrainingSource> = {}): TrainingSource {
+    const timestamp = this.now().toISOString();
+    return {
+      id: randomUUID(),
+      kind,
+      label: label.slice(0, 200),
+      url: null,
+      instagramUsername: null,
+      enabled: true,
+      allowMediaDownload: false,
+      status: "pending",
+      lastCheckedAt: null,
+      lastSuccessAt: null,
+      lastError: null,
+      itemsFound: 0,
+      itemsProcessed: 0,
+      itemsFailed: 0,
+      notes: null,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+      ...extra,
+    };
+  }
+
+  private newItem(sourceId: string, dedupeKey: string, kind: TrainingItemKind, extra: Partial<TrainingItem> = {}): TrainingItem {
+    const timestamp = this.now().toISOString();
+    return {
+      id: randomUUID(),
+      sourceId,
+      dedupeKey,
+      kind,
+      title: null,
+      externalId: null,
+      permalink: null,
+      caption: null,
+      mediaType: null,
+      mediaUrl: null,
+      storagePath: null,
+      mimeType: null,
+      sizeBytes: null,
+      publishedAt: null,
+      transcript: null,
+      visualNotes: null,
+      extractedText: null,
+      contentHash: null,
+      status: "pending",
+      coverage: "unknown",
+      error: null,
+      attempts: 0,
+      techniquesCreated: 0,
+      metadata: {},
+      createdAt: timestamp,
+      updatedAt: timestamp,
+      processedAt: null,
+      ...extra,
+    };
+  }
+
+  async enqueueItem(itemId: string): Promise<void> {
+    const item = await this.deps.repos.training.getItem(itemId);
+    if (!item) return;
+    await this.deps.repos.training.updateItem({ ...item, status: "queued", error: null, updatedAt: this.now().toISOString() });
+    await this.deps.queue.enqueue("process_item", { itemId }, { dedupeKey: `process_item:${itemId}` });
+  }
+
+  /** Adds whatever was pasted: an account, or a single post/reel. */
+  async addInstagram(
+    raw: string,
+    options: { label?: string; allowMediaDownload?: boolean; caption?: string; transcript?: string } = {}
+  ): Promise<AddResult> {
+    const parsed = parseInstagramInput(raw);
+    if (parsed.kind === "invalid") return { ok: false, message: parsed.reason };
+
+    if (parsed.kind === "account") {
+      const existing = await this.deps.repos.training.findInstagramAccount(parsed.username);
+      if (existing) return { ok: true, duplicate: true, sourceId: existing.id, message: `@${parsed.username} is already a training source.` };
+      const source = this.newSource("instagram_account", options.label?.trim() || `@${parsed.username}`, {
+        url: parsed.url,
+        instagramUsername: parsed.username,
+        allowMediaDownload: Boolean(options.allowMediaDownload),
+        status: this.deps.instagramConnected ? "pending" : "needs_connection",
+        notes: this.deps.instagramConnected
+          ? null
+          : "Waiting for an Instagram professional account to be connected. Until then, add this account's posts by URL with their caption or transcript.",
+      });
+      await this.deps.repos.training.createSource(source);
+      if (this.deps.instagramConnected) {
+        await this.deps.queue.enqueue("sync_instagram_source", { sourceId: source.id }, { dedupeKey: `sync:${source.id}` });
+      }
+      await logSalesActivity(this.deps.repos.activity, "owner", "source_added", `Added Instagram account @${parsed.username}.`, {
+        subjectType: "source",
+        subjectId: source.id,
+        now: this.now,
+      });
+      return {
+        ok: true,
+        sourceId: source.id,
+        message: this.deps.instagramConnected
+          ? `Added @${parsed.username}. Its public posts will be checked now and daily.`
+          : `Added @${parsed.username}. Connect your Instagram professional account to sync it automatically.`,
+      };
+    }
+
+    // A single post or reel.
+    const dedupeKey = `ig:${parsed.shortcode}`;
+    const existingItem = await this.deps.repos.training.getItemByDedupeKey(dedupeKey);
+    if (existingItem) {
+      const hasNewText = Boolean(options.caption?.trim() || options.transcript?.trim());
+      if (hasNewText && existingItem.status !== "processed") {
+        return this.supplyItemText(existingItem.id, { caption: options.caption, transcript: options.transcript });
+      }
+      return { ok: true, duplicate: true, sourceId: existingItem.sourceId, itemId: existingItem.id, message: "That post is already in training." };
+    }
+
+    const source = this.newSource("instagram_post", options.label?.trim() || (parsed.username ? `@${parsed.username} ${parsed.postType}` : `Instagram ${parsed.postType}`), {
+      url: parsed.url,
+      instagramUsername: parsed.username,
+      status: "active",
+    });
+    await this.deps.repos.training.createSource(source);
+
+    const caption = options.caption?.trim() || null;
+    const transcript = options.transcript?.trim() || null;
+    const coverage: TrainingCoverage = transcript ? (caption ? "caption_and_transcript" : "transcript") : caption ? "caption_only" : "unknown";
+    const item = this.newItem(source.id, dedupeKey, parsed.postType === "post" ? "post" : "reel", {
+      externalId: parsed.shortcode,
+      permalink: parsed.url,
+      caption,
+      transcript,
+      coverage,
+      status: caption || transcript ? "pending" : "needs_input",
+      error:
+        caption || transcript
+          ? null
+          : "Instagram does not let apps read another account's post from its URL. Paste the caption or a transcript, or upload the video.",
+      metadata: { pastedByOwner: Boolean(caption || transcript) },
+    });
+    await this.deps.repos.training.insertItemIfNew(item);
+    await this.deps.repos.training.refreshSourceCounters(source.id);
+    if (item.status === "pending") await this.enqueueItem(item.id);
+    return {
+      ok: true,
+      sourceId: source.id,
+      itemId: item.id,
+      message: item.status === "pending" ? "Post added and queued for learning." : "Post added. It needs its caption or transcript before it can be learned from.",
+    };
+  }
+
+  /** Fills in the caption/transcript for an item that is waiting for it, and queues it. */
+  async supplyItemText(itemId: string, text: { caption?: string; transcript?: string }): Promise<AddResult> {
+    const item = await this.deps.repos.training.getItem(itemId);
+    if (!item) return { ok: false, message: "That item no longer exists." };
+    const caption = text.caption?.trim() || item.caption;
+    const transcript = text.transcript?.trim() || item.transcript;
+    if (!caption && !transcript) return { ok: false, message: "Paste a caption or a transcript." };
+    const coverage: TrainingCoverage = transcript ? (caption ? "caption_and_transcript" : "transcript") : "caption_only";
+    await this.deps.repos.training.updateItem({
+      ...item,
+      caption,
+      transcript,
+      coverage,
+      status: "pending",
+      error: null,
+      metadata: { ...item.metadata, pastedByOwner: true },
+      updatedAt: this.now().toISOString(),
+    });
+    await this.enqueueItem(item.id);
+    return { ok: true, sourceId: item.sourceId, itemId: item.id, message: "Text saved and queued for learning." };
+  }
+
+  private async sharedSource(kind: TrainingSourceKind, label: string): Promise<TrainingSource> {
+    const existing = (await this.deps.repos.training.listSources({ kind })).find((s) => s.label === label);
+    if (existing) return existing;
+    const source = this.newSource(kind, label, { status: "active" });
+    return this.deps.repos.training.createSource(source);
+  }
+
+  /** Sales advice typed in by the owner, for the Training Agent to structure. */
+  async addNote(input: { title?: string; text: string; url?: string }): Promise<AddResult> {
+    const text = input.text.trim();
+    if (text.length < 20) return { ok: false, message: "Write at least a sentence or two of advice." };
+    const kind: TrainingSourceKind = input.url ? "transcript" : "manual_note";
+    const source = await this.sharedSource(kind, kind === "manual_note" ? "Notes entered by hand" : "Pasted transcripts");
+    const dedupeKey = `text:${sha256(text)}`;
+    const item = this.newItem(source.id, dedupeKey, kind === "manual_note" ? "note" : "transcript", {
+      title: input.title?.trim() || null,
+      permalink: input.url?.trim() || null,
+      extractedText: kind === "manual_note" ? text : null,
+      transcript: kind === "transcript" ? text : null,
+      coverage: kind === "manual_note" ? "manual_text" : "transcript",
+    });
+    const inserted = await this.deps.repos.training.insertItemIfNew(item);
+    if (!inserted) {
+      const existing = await this.deps.repos.training.getItemByDedupeKey(dedupeKey);
+      return { ok: true, duplicate: true, sourceId: source.id, itemId: existing?.id, message: "That exact text has already been added." };
+    }
+    await this.deps.repos.training.refreshSourceCounters(source.id);
+    await this.enqueueItem(item.id);
+    return { ok: true, sourceId: source.id, itemId: item.id, message: "Added and queued for learning." };
+  }
+
+  /**
+   * A file uploaded through the server (small files) — stored, classified,
+   * deduplicated by its bytes, and queued.
+   */
+  async addUpload(input: { filename: string; mimeType: string; data: Uint8Array; title?: string; transcript?: string }): Promise<AddResult> {
+    if (input.data.byteLength === 0) return { ok: false, message: "That file is empty." };
+    if (input.data.byteLength > MAX_UPLOAD_BYTES) return { ok: false, message: "That file is over 200 MB." };
+    const kind = classifyUpload(input.filename, input.mimeType);
+    if (kind === "unsupported") {
+      return { ok: false, message: "That file type is not supported. Use video, audio, images, PDF, Word (.docx), text, or subtitles (.vtt/.srt)." };
+    }
+    const digest = sha256(Buffer.from(input.data).toString("base64"));
+    const dedupeKey = `file:${digest}`;
+    const existing = await this.deps.repos.training.getItemByDedupeKey(dedupeKey);
+    if (existing) return { ok: true, duplicate: true, sourceId: existing.sourceId, itemId: existing.id, message: "That file has already been uploaded." };
+
+    const text = extractUploadText(kind, input.data, input.filename);
+    const needsStorage = text === null; // media and PDFs are read from storage by the worker
+    if (needsStorage && !this.deps.fileStore) {
+      return {
+        ok: false,
+        message:
+          "File storage is not configured on this deployment, so videos, images and PDFs cannot be kept. Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY, or paste the transcript or text instead.",
+      };
+    }
+
+    const source = this.newSource(sourceKindForUpload(kind), input.title?.trim() || input.filename, { status: "active" });
+    await this.deps.repos.training.createSource(source);
+    let storagePath: string | null = null;
+    if (needsStorage) {
+      storagePath = `uploads/${source.id}/${input.filename}`;
+      await this.deps.fileStore!.put(storagePath, input.data, input.mimeType);
+    }
+    const transcript = input.transcript?.trim() || (kind === "subtitle" ? text : null);
+    const item = this.newItem(source.id, dedupeKey, itemKindForUpload(kind), {
+      title: input.title?.trim() || input.filename,
+      storagePath,
+      mimeType: input.mimeType || null,
+      sizeBytes: input.data.byteLength,
+      extractedText: kind === "subtitle" ? null : text,
+      transcript,
+      coverage: transcript ? "transcript" : text ? "document_text" : "unknown",
+      metadata: { filename: input.filename, uploadKind: kind },
+    });
+    await this.deps.repos.training.insertItemIfNew(item);
+    await this.deps.repos.training.refreshSourceCounters(source.id);
+    await this.enqueueItem(item.id);
+    await logSalesActivity(this.deps.repos.activity, "owner", "upload_added", `Uploaded ${input.filename}.`, {
+      subjectType: "item",
+      subjectId: item.id,
+      now: this.now,
+    });
+    return { ok: true, sourceId: source.id, itemId: item.id, message: `${input.filename} uploaded and queued.` };
+  }
+
+  /**
+   * A large file the browser already put in Supabase Storage via a signed URL.
+   * Its bytes are hashed by the worker when it downloads them; duplicates are
+   * caught there by content hash.
+   */
+  async registerStoredUpload(input: { path: string; filename: string; mimeType: string; sizeBytes: number; title?: string }): Promise<AddResult> {
+    if (!input.path.startsWith("uploads/")) return { ok: false, message: "Unexpected upload location." };
+    const kind = classifyUpload(input.filename, input.mimeType);
+    if (kind === "unsupported") return { ok: false, message: "That file type is not supported." };
+    const source = this.newSource(sourceKindForUpload(kind), input.title?.trim() || input.filename, { status: "active" });
+    await this.deps.repos.training.createSource(source);
+    const item = this.newItem(source.id, `stored:${input.path}`, itemKindForUpload(kind), {
+      title: input.title?.trim() || input.filename,
+      storagePath: input.path,
+      mimeType: input.mimeType,
+      sizeBytes: input.sizeBytes,
+      metadata: { filename: input.filename, uploadKind: kind },
+    });
+    const inserted = await this.deps.repos.training.insertItemIfNew(item);
+    if (!inserted) return { ok: true, duplicate: true, sourceId: source.id, message: "That upload is already registered." };
+    await this.deps.repos.training.refreshSourceCounters(source.id);
+    await this.enqueueItem(item.id);
+    return { ok: true, sourceId: source.id, itemId: item.id, message: `${input.filename} uploaded and queued.` };
+  }
+
+  async setEnabled(sourceId: string, enabled: boolean): Promise<void> {
+    const source = await this.deps.repos.training.getSource(sourceId);
+    if (!source) return;
+    await this.deps.repos.training.updateSource({ ...source, enabled, updatedAt: this.now().toISOString() });
+    await logSalesActivity(this.deps.repos.activity, "owner", enabled ? "source_enabled" : "source_disabled", `${enabled ? "Enabled" : "Disabled"} ${source.label}.`, {
+      subjectType: "source",
+      subjectId: sourceId,
+      now: this.now,
+    });
+  }
+
+  async setAllowMediaDownload(sourceId: string, allow: boolean): Promise<void> {
+    const source = await this.deps.repos.training.getSource(sourceId);
+    if (!source) return;
+    await this.deps.repos.training.updateSource({ ...source, allowMediaDownload: allow, updatedAt: this.now().toISOString() });
+  }
+
+  async deleteSource(sourceId: string): Promise<void> {
+    const source = await this.deps.repos.training.getSource(sourceId);
+    if (!source) return;
+    const items = await this.deps.repos.training.listItems({ sourceId, limit: 1000 });
+    if (this.deps.fileStore) {
+      for (const item of items) {
+        if (item.storagePath) await this.deps.fileStore.delete(item.storagePath).catch(() => undefined);
+      }
+    }
+    await this.deps.repos.training.deleteSource(sourceId);
+    await logSalesActivity(this.deps.repos.activity, "owner", "source_deleted", `Removed ${source.label} (techniques already learned were kept).`, {
+      subjectType: "source",
+      subjectId: sourceId,
+      now: this.now,
+    });
+  }
+
+  /**
+   * "Sync now": checks an Instagram account immediately, or re-queues items
+   * of a manual source that failed or never ran.
+   */
+  async requestSync(sourceId: string): Promise<AddResult> {
+    const source = await this.deps.repos.training.getSource(sourceId);
+    if (!source) return { ok: false, message: "That source no longer exists." };
+    if (!source.enabled) return { ok: false, message: "That source is disabled. Enable it first." };
+    if (source.kind === "instagram_account") {
+      if (!this.deps.instagramConnected) {
+        return { ok: false, message: "Connect your Instagram professional account first. Until then, add posts by URL with their caption." };
+      }
+      await this.deps.queue.enqueue("sync_instagram_source", { sourceId }, { dedupeKey: `sync:${sourceId}`, priority: 5 });
+      return { ok: true, sourceId, message: `Checking ${source.label} now.` };
+    }
+    const retryable = (await this.deps.repos.training.listItems({ sourceId, limit: 500 })).filter(
+      (i) => i.status === "failed" || i.status === "pending"
+    );
+    for (const item of retryable) await this.enqueueItem(item.id);
+    return { ok: true, sourceId, message: retryable.length ? `Re-queued ${retryable.length} item(s).` : "Nothing to re-process." };
+  }
+
+  async syncAllInstagram(): Promise<number> {
+    if (!this.deps.instagramConnected) return 0;
+    const sources = await this.deps.repos.training.listSources({ kind: "instagram_account", enabled: true });
+    for (const source of sources) {
+      await this.deps.queue.enqueue("sync_instagram_source", { sourceId: source.id }, { dedupeKey: `sync:${source.id}` });
+    }
+    return sources.length;
+  }
+
+  async reprocessItem(itemId: string): Promise<void> {
+    await this.enqueueItem(itemId);
+  }
+}
