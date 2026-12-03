@@ -12,12 +12,41 @@ let sharedDb: Database.Database | null = null;
  * better-sqlite3 can open it. /tmp is the one place guaranteed writable in a
  * Vercel serverless function even though the rest of the filesystem is
  * read-only at request time; the write only happens once per warm instance.
+ *
+ * The snapshot may predate tables added since it was generated (the Sales AI
+ * tables, for instance). Before it is opened read-only, the current schema is
+ * applied to the /tmp copy: CREATE TABLE IF NOT EXISTS and additive columns
+ * only, so the demo data is untouched and new pages see empty tables instead
+ * of crashing on "no such table". A marker file records that this copy has
+ * been prepared, so it is not redone on every cold start in a warm instance.
  */
 function materializeDemoDb(): string {
   const tmpPath = path.join(os.tmpdir(), "market-outreach-demo.db");
   const buffer = Buffer.from(DEMO_DB_BASE64, "base64");
-  if (!fs.existsSync(tmpPath) || fs.statSync(tmpPath).size !== buffer.length) {
+  const marker = `${tmpPath}.prepared-${buffer.length}`;
+  if (!fs.existsSync(tmpPath) || !fs.existsSync(marker)) {
     fs.writeFileSync(tmpPath, buffer);
+    const writable = new Database(tmpPath);
+    try {
+      // Statement by statement: the snapshot can lack columns that later
+      // indexes refer to, and one such index must not stop new tables from
+      // being created. Comments are stripped first (they may contain ";").
+      const schema = fs
+        .readFileSync(path.join(findRepoRoot(), "packages", "db", "src", "schema.sql"), "utf-8")
+        .replace(/--[^\n]*/g, "");
+      for (const statement of schema.split(";")) {
+        if (!statement.trim()) continue;
+        try {
+          writable.exec(statement);
+        } catch {
+          // Skipped: an index or object the old snapshot cannot support.
+        }
+      }
+      applyAdditiveMigrations(writable);
+    } finally {
+      writable.close();
+    }
+    fs.writeFileSync(marker, "");
   }
   return tmpPath;
 }
@@ -42,6 +71,15 @@ const ADDITIVE_COLUMNS: Array<{ table: string; column: string; definition: strin
   { table: "leads", column: "service_area", definition: "TEXT" },
   { table: "leads", column: "location_confidence", definition: "TEXT NOT NULL DEFAULT 'UNKNOWN'" },
   { table: "leads", column: "location_evidence", definition: "TEXT NOT NULL DEFAULT '[]'" },
+  { table: "leads", column: "external_id", definition: "TEXT" },
+  { table: "leads", column: "source_confidence", definition: "REAL" },
+  { table: "leads", column: "latitude", definition: "REAL" },
+  { table: "leads", column: "longitude", definition: "REAL" },
+  { table: "leads", column: "website_checked_at", definition: "TEXT" },
+  { table: "leads", column: "analysis_version", definition: "INTEGER" },
+  { table: "leads", column: "directory_checked_at", definition: "TEXT" },
+  { table: "leads", column: "verified_by", definition: "TEXT" },
+  { table: "leads", column: "verified_at", definition: "TEXT" },
   { table: "sales_drafts", column: "context", definition: "TEXT NOT NULL DEFAULT '{}'" },
 ];
 
