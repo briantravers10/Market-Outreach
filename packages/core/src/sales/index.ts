@@ -17,3 +17,7 @@ export * from "./integrations/http";
 export * from "./integrations/secretBox";
 export * from "./integrations/metaGraph";
 export * from "./integrations/instagram";
+export * from "./product/productKnowledge";
+export * from "./agent/safety";
+export * from "./agent/responseAgent";
+export * from "./agent/drafts";

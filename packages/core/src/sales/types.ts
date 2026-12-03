@@ -345,6 +345,25 @@ export interface SalesDraft {
   createdAt: string;
   updatedAt: string;
   decidedAt: string | null;
+  /**
+   * What the agent saw when it wrote this: the customer's message, the history
+   * it was given, its analysis. Kept so a draft can be audited and revised, and
+   * so practice drafts need no fake inbound message.
+   */
+  context: DraftContext;
+}
+
+export interface DraftContext {
+  practice?: boolean;
+  inboundSubject?: string | null;
+  inboundBody?: string;
+  inboundFrom?: string | null;
+  historyCount?: number;
+  interestLevel?: string;
+  questions?: string[];
+  searchQuery?: string;
+  retrievalMode?: string;
+  productKnowledgeEmpty?: boolean;
 }
 
 export type OutcomeKind =

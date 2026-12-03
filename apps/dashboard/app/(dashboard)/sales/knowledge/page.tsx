@@ -45,8 +45,9 @@ export default async function KnowledgePage({
   let rows: Array<{ technique: SalesTechnique; score: number | null }>;
   let searchMode: string | null = null;
   if (q) {
-    // Searching never spends: a query embedding is a fraction of a cent, but a
-    // page that silently spends on every keystroke is not one to build.
+    // With embeddings on, each search embeds the query: a few hundred tokens,
+    // a tiny fraction of a cent, counted against the AI budget like any call.
+    // Searches run on submit, never per keystroke.
     const found = await ctx.kb.search(q, {
       category,
       approvedOnly: status === "approved",

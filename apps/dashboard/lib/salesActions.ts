@@ -11,6 +11,10 @@ import {
   TECHNIQUE_CATEGORIES,
   classifyUpload,
   disconnectInstagram,
+  normalizeAddress,
+  isProductSection,
+  SENDER_NAME_KEY,
+  type ProductEntryStatus,
   errorMessage,
   logSalesActivity,
   runSalesWorker,
@@ -330,4 +334,131 @@ export async function disconnectInstagramAction(): Promise<void> {
   const ctx = await getSalesContext();
   await disconnectInstagram(ctx.repos.sales);
   done("/sales/instagram", true, "Instagram disconnected and its stored token deleted. You can also remove the app in Facebook settings → Business Integrations.");
+}
+
+// ---------------------------------------------------------------------------
+// Trellis product knowledge
+// ---------------------------------------------------------------------------
+
+function productStatus(value: string): ProductEntryStatus {
+  return value === "draft" || value === "archived" ? value : "active";
+}
+
+export async function createProductEntryAction(form: FormData): Promise<void> {
+  if (isDemoMode) done("/sales/product", false, DEMO_MESSAGE);
+  const section = str(form, "section");
+  if (!isProductSection(section)) done("/sales/product", false, "Choose a section.");
+  const ctx = await getSalesContext();
+  try {
+    const entry = await ctx.product.create(
+      { section: section as never, title: str(form, "title"), body: str(form, "body"), status: productStatus(str(form, "status")) },
+      await actor()
+    );
+    if (ctx.gateway.hasEmbeddings) await ctx.queue.enqueue("embed_product_entry", { entryId: entry.id }, { dedupeKey: `embed_product:${entry.id}` });
+  } catch (error) {
+    done("/sales/product", false, errorMessage(error));
+  }
+  done("/sales/product", true, "Added. The AI Sales Agent uses active entries from its next draft.");
+}
+
+export async function updateProductEntryAction(form: FormData): Promise<void> {
+  if (isDemoMode) done("/sales/product", false, DEMO_MESSAGE);
+  const id = str(form, "id");
+  const section = str(form, "section");
+  const ctx = await getSalesContext();
+  try {
+    const entry = await ctx.product.update(
+      id,
+      { section: isProductSection(section) ? section : undefined, title: str(form, "title"), body: str(form, "body"), status: productStatus(str(form, "status")) },
+      await actor()
+    );
+    if (!entry.embedding && ctx.gateway.hasEmbeddings) await ctx.queue.enqueue("embed_product_entry", { entryId: id }, { dedupeKey: `embed_product:${id}` });
+  } catch (error) {
+    done("/sales/product", false, errorMessage(error));
+  }
+  done("/sales/product", true, "Saved. The previous wording is kept in its history.");
+}
+
+export async function deleteProductEntryAction(form: FormData): Promise<void> {
+  if (isDemoMode) done("/sales/product", false, DEMO_MESSAGE);
+  const ctx = await getSalesContext();
+  await ctx.product.delete(str(form, "id"), await actor());
+  done("/sales/product", true, "Deleted.");
+}
+
+// ---------------------------------------------------------------------------
+// AI Sales Agent
+// ---------------------------------------------------------------------------
+
+export async function practiceDraftAction(form: FormData): Promise<void> {
+  if (isDemoMode) done("/sales/agent", false, DEMO_MESSAGE);
+  const body = str(form, "message");
+  if (body.length < 2) done("/sales/agent", false, "Paste the customer's message.");
+  const channel = str(form, "channel") === "sms" ? "sms" : "email";
+  const ctx = await getSalesContext();
+  const leadEmail = str(form, "leadEmail");
+  const lead = leadEmail ? (await ctx.repos.sales.leads.findByEmail(normalizeAddress("email", leadEmail)))[0] ?? null : null;
+  const earlier = str(form, "earlier");
+  let outcome;
+  try {
+    outcome = await ctx.drafts.practice({
+      channel,
+      from: lead?.email ?? "(practice)",
+      subject: channel === "email" ? str(form, "subject") || null : null,
+      body,
+      history: earlier ? [{ direction: "outbound", subject: null, body: earlier, at: new Date().toISOString() }] : [],
+      lead,
+      contactName: str(form, "contactName") || null,
+      businessName: str(form, "businessName") || lead?.businessName || null,
+    });
+  } catch (error) {
+    done("/sales/agent", false, errorMessage(error));
+  }
+  if (outcome!.kind === "draft") done("/sales/agent", true, "Draft written. Nothing was sent.", { draft: outcome!.draft.id });
+  done("/sales/agent", outcome!.kind !== "blocked", outcome!.message);
+}
+
+/** Revise or regenerate any draft. `back` decides where the result is shown. */
+export async function reviseDraftAction(form: FormData): Promise<void> {
+  const back = str(form, "back") || "/sales/agent";
+  if (isDemoMode) done(back, false, DEMO_MESSAGE);
+  const id = str(form, "id");
+  const instruction = str(form, "instruction");
+  const ctx = await getSalesContext();
+  let outcome;
+  try {
+    outcome = instruction ? await ctx.drafts.revise(id, instruction, await actor()) : await ctx.drafts.regenerate(id, await actor());
+  } catch (error) {
+    done(back, false, errorMessage(error), { draft: id });
+  }
+  if (outcome!.kind === "draft") done(back, true, instruction ? "Revised." : "Here is a different version.", { draft: outcome!.draft.id });
+  done(back, false, outcome!.message, { draft: id });
+}
+
+export async function setSenderNameAction(form: FormData): Promise<void> {
+  if (isDemoMode) done("/sales/agent", false, DEMO_MESSAGE);
+  const ctx = await getSalesContext();
+  const name = str(form, "senderName").slice(0, 80);
+  await ctx.repos.settings.set(SENDER_NAME_KEY, name);
+  done("/sales/agent", true, name ? `Replies will be signed “${name}”.` : "Replies will have no sign-off name.");
+}
+
+export async function addOptOutAction(form: FormData): Promise<void> {
+  if (isDemoMode) done("/sales/agent", false, DEMO_MESSAGE);
+  const address = str(form, "address");
+  const channel = address.includes("@") ? "email" : "sms";
+  if (!address) done("/sales/agent", false, "Enter an email address or phone number.");
+  const ctx = await getSalesContext();
+  const { lead } = await ctx.drafts.matchLead(channel, address, null);
+  await ctx.drafts.recordOptOut({ channel, address, lead, reason: str(form, "reason") || "Added by the owner", sourceCommunicationId: null, createdBy: "owner" });
+  done("/sales/agent", true, `${address} will not be contacted${lead ? ` (nor ${lead.businessName}'s other details)` : ""}.`);
+}
+
+export async function removeOptOutAction(form: FormData): Promise<void> {
+  if (isDemoMode) done("/sales/agent", false, DEMO_MESSAGE);
+  if (str(form, "confirm") !== "yes") done("/sales/agent", false, "Tick the box to confirm they asked to hear from you again.");
+  const ctx = await getSalesContext();
+  await ctx.repos.sales.optOuts.remove(str(form, "id"));
+  await logSalesActivity(ctx.repos.sales.activity, "owner", "opt_out_removed", `Removed an opt-out (${str(form, "address")}) — owner confirmed they asked to be contacted again.`, { level: "warn" });
+  done("/sales/agent", true, "Opt-out removed.");
 }

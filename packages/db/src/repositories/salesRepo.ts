@@ -525,7 +525,9 @@ class SqlProductKnowledgeRepository implements ProductKnowledgeRepository {
 
   async update(entry: ProductKnowledgeEntry, changedBy: string | null): Promise<ProductKnowledgeEntry> {
     const previous = await this.get(entry.id);
-    if (previous) {
+    // History records wording that was replaced. Writes that keep the version
+    // (an embedding being attached) are not a new version of anything.
+    if (previous && previous.version !== entry.version) {
       const version: ProductKnowledgeVersion = {
         id: randomUUID(),
         entryId: previous.id,
@@ -741,6 +743,7 @@ const DRAFT_SPEC: readonly ColumnSpec[] = [
   ["createdAt", "created_at", "text"],
   ["updatedAt", "updated_at", "text"],
   ["decidedAt", "decided_at", "text"],
+  ["context", "context", "json"],
 ];
 
 class SqlDraftRepository implements DraftRepository {

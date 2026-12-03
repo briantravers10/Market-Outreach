@@ -98,6 +98,11 @@ export class AiGateway {
     this.now = deps.now ?? (() => new Date());
   }
 
+  /** Why there is no model, in the owner's terms. */
+  get llmExplanation(): string {
+    return this.deps.llmExplanation ?? "No AI model is connected. Set ANTHROPIC_API_KEY (or SALES_AI_PROVIDER=openai with OPENAI_API_KEY).";
+  }
+
   get llm(): LlmClient | null {
     return this.deps.llm;
   }

@@ -201,7 +201,8 @@ CREATE TABLE IF NOT EXISTS sales_drafts (
   revision_instruction TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
-  decided_at TEXT
+  decided_at TEXT,
+  context TEXT NOT NULL DEFAULT '{}'
 );
 CREATE INDEX IF NOT EXISTS idx_sales_drafts_status ON sales_drafts(status, created_at);
 CREATE INDEX IF NOT EXISTS idx_sales_drafts_lead ON sales_drafts(lead_id);
