@@ -5,7 +5,7 @@ import { getSalesContext } from "../../../../lib/salesData";
 /**
  * Once a day: queue a check of every enabled Instagram account. The checks
  * themselves run in the sales worker, so this route returns in milliseconds.
- * Later phases add the daily technique-proposal review here too.
+ * On Mondays it also queues a review of recent conversations that suggests playbook changes for the owner to accept or dismiss.
  *
  * AUTH: CRON_SECRET, as for every cron route.
  */
@@ -25,7 +25,12 @@ export async function GET(request: NextRequest) {
     if (instagram > 0) {
       await logSalesActivity(ctx.repos.sales.activity, "system", "daily_check", `Daily check queued ${instagram} Instagram account(s).`);
     }
-    return NextResponse.json({ ok: true, instagramSyncsQueued: instagram });
+    // Weekly-ish learning pass: suggestions only; nothing in the playbook changes until the owner accepts.
+    const day = new Date().toISOString().slice(0, 10);
+    const proposals = new Date().getUTCDay() === 1
+      ? (await ctx.queue.enqueue("propose_techniques", {}, { dedupeKey: `propose:${day}`, maxAttempts: 2 })).created
+      : false;
+    return NextResponse.json({ ok: true, instagramSyncsQueued: instagram, proposalsQueued: proposals });
   } catch (error) {
     return NextResponse.json({ ok: false, error: errorMessage(error) }, { status: 500 });
   }

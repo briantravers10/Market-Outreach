@@ -181,16 +181,25 @@ export class ApprovalService {
       if (edited) await this.repos.sales.techniques.incrementPerformance(technique.id, "timesEdited");
     }
     const sent = provider?.sent ?? null;
-    await this.repos.sales.messageMeta.upsert({
-      communicationId: draft.communicationId,
-      threadKey: draft.threadKey ?? `addr:${draft.recipient}`,
-      mailboxAccountId: draft.mailboxAccountId,
-      provider: provider ? provider.name : outcome.communication.provider ?? (draft.channel === "sms" ? "twilio" : "resend"),
-      externalId: sent?.externalId ?? outcome.communication.providerMessageId,
-      externalThreadId: sent?.threadId ?? null,
-      rfcMessageId: sent?.rfcMessageId ?? null,
-      createdAt: timestamp,
-    });
+    // Bookkeeping after the message has gone: a failure here must not report
+    // the send as failed (the owner might send it again).
+    try {
+      const via = provider ? provider.name : `${outcome.communication.provider ?? (draft.channel === "sms" ? "twilio" : "resend")}:outbound`;
+      const externalId = sent?.externalId ?? outcome.communication.providerMessageId;
+      const clash = externalId ? await this.repos.sales.messageMeta.findByExternal(via, externalId) : null;
+      await this.repos.sales.messageMeta.upsert({
+        communicationId: draft.communicationId,
+        threadKey: draft.threadKey ?? `addr:${draft.recipient}`,
+        mailboxAccountId: draft.mailboxAccountId,
+        provider: via,
+        externalId: clash && clash.communicationId !== draft.communicationId ? null : externalId,
+        externalThreadId: sent?.threadId ?? null,
+        rfcMessageId: sent?.rfcMessageId ?? null,
+        createdAt: timestamp,
+      });
+    } catch (error) {
+      await this.log("send_bookkeeping_failed", `Sent, but the thread record could not be saved: ${errorMessage(error)}`, after, "warn");
+    }
     await this.log("draft_sent", `Sent ${edited ? "an edited" : "the"} reply to ${draft.recipientName ?? draft.recipient}${provider ? ` from ${provider.name}` : ""}.`, after);
     return { ok: true, draft: after, message: `Sent to ${draft.recipientName ?? draft.recipient}.` };
   }

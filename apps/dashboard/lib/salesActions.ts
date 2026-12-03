@@ -12,6 +12,8 @@ import {
   classifyUpload,
   disconnectInstagram,
   disconnectMailbox,
+  OWNER_OUTCOMES,
+  type OwnerOutcome,
   queueMailboxPolls,
   normalizeAddress,
   isProductSection,
@@ -46,6 +48,16 @@ function str(form: FormData, key: string): string {
 
 async function actor(): Promise<string> {
   return (await getCurrentUser())?.email ?? "owner";
+}
+
+/**
+ * A form's "back" field, accepted only when it is one of our own Sales pages.
+ * Anything else (another site, "//host", a path outside /sales) falls back,
+ * so a crafted form cannot turn an action into an open redirect.
+ */
+function backPath(form: FormData, fallback: string): string {
+  const value = str(form, "back");
+  return /^\/sales\/[a-z0-9/_-]*$/i.test(value) ? value : fallback;
 }
 
 /** Redirects back with a one-line result the page renders as a notice. */
@@ -204,7 +216,7 @@ export async function retryJobAction(form: FormData): Promise<void> {
 
 /** "Process now": runs the same worker the cron runs, for up to ~50 seconds. */
 export async function runWorkerNowAction(form: FormData): Promise<void> {
-  const back = str(form, "back") || "/sales/training";
+  const back = backPath(form, "/sales/training");
   if (isDemoMode) done(back, false, DEMO_MESSAGE);
   const ctx = await getSalesContext();
   let message: string;
@@ -227,7 +239,7 @@ export async function runWorkerNowAction(form: FormData): Promise<void> {
 }
 
 export async function setAiLimitsAction(form: FormData): Promise<void> {
-  const back = str(form, "back") || "/sales/training";
+  const back = backPath(form, "/sales/training");
   if (isDemoMode) done(back, false, DEMO_MESSAGE);
   const ctx = await getSalesContext();
   const capMinor = await parseAmountToMinor(str(form, "cap"));
@@ -302,7 +314,7 @@ export async function updateTechniqueAction(form: FormData): Promise<void> {
 
 export async function setTechniqueStatusAction(form: FormData): Promise<void> {
   const id = str(form, "id");
-  const back = str(form, "back") || "/sales/knowledge";
+  const back = backPath(form, "/sales/knowledge");
   if (isDemoMode) done(back, false, DEMO_MESSAGE);
   const status = str(form, "status") as TechniqueStatus;
   if (!["approved", "rejected", "disabled", "pending_review"].includes(status)) done(back, false, "Unknown status.");
@@ -422,7 +434,7 @@ export async function practiceDraftAction(form: FormData): Promise<void> {
 
 /** Revise or regenerate any draft. `back` decides where the result is shown. */
 export async function reviseDraftAction(form: FormData): Promise<void> {
-  const back = str(form, "back") || "/sales/agent";
+  const back = backPath(form, "/sales/agent");
   if (isDemoMode) done(back, false, DEMO_MESSAGE);
   const id = str(form, "id");
   const instruction = str(form, "instruction");
@@ -511,7 +523,7 @@ export async function rejectDraftAction(form: FormData): Promise<void> {
 }
 
 export async function draftFeedbackAction(form: FormData): Promise<void> {
-  const back = str(form, "back") || INBOX;
+  const back = backPath(form, INBOX);
   if (isDemoMode) done(back, false, DEMO_MESSAGE);
   const id = str(form, "id");
   const ctx = await getSalesContext();
@@ -537,4 +549,53 @@ export async function checkMailNowAction(): Promise<void> {
     summary.dead === 0,
     summary.claimed === 0 ? "Nothing new to do." : `Checked: ${summary.succeeded} step(s) done${summary.deferred ? `, ${summary.deferred} waiting (see Sales Training → What is connected)` : ""}${summary.retried ? `, ${summary.retried} to retry` : ""}.`
   );
+}
+
+// ---------------------------------------------------------------------------
+// Outcomes and suggestions
+// ---------------------------------------------------------------------------
+
+const ANALYTICS = "/sales/analytics";
+
+export async function recordOutcomeAction(form: FormData): Promise<void> {
+  if (isDemoMode) done(INBOX, false, DEMO_MESSAGE);
+  const id = str(form, "id");
+  const kind = str(form, "kind") as OwnerOutcome;
+  if (!(OWNER_OUTCOMES as readonly string[]).includes(kind)) done(INBOX, false, "Unknown outcome.", { draft: id });
+  const ctx = await getSalesContext();
+  const result = await ctx.learning.recordOwnerOutcome(id, kind, { by: await actor(), notes: str(form, "notes") || undefined });
+  done(INBOX, result.ok, result.message, { draft: id });
+}
+
+export async function generateProposalsAction(): Promise<void> {
+  if (isDemoMode) done(ANALYTICS, false, DEMO_MESSAGE);
+  const ctx = await getSalesContext();
+  let message: string;
+  let ok = true;
+  try {
+    message = (await ctx.learning.generateProposals()).message;
+  } catch (error) {
+    ok = false;
+    message = errorMessage(error);
+  }
+  done(ANALYTICS, ok, message);
+}
+
+export async function acceptProposalAction(form: FormData): Promise<void> {
+  if (isDemoMode) done(ANALYTICS, false, DEMO_MESSAGE);
+  const ctx = await getSalesContext();
+  let result;
+  try {
+    result = await ctx.learning.acceptProposal(str(form, "id"), await actor());
+  } catch (error) {
+    done(ANALYTICS, false, errorMessage(error));
+  }
+  done(ANALYTICS, result!.ok, result!.message);
+}
+
+export async function dismissProposalAction(form: FormData): Promise<void> {
+  if (isDemoMode) done(ANALYTICS, false, DEMO_MESSAGE);
+  const ctx = await getSalesContext();
+  const result = await ctx.learning.dismissProposal(str(form, "id"), await actor());
+  done(ANALYTICS, result.ok, result.message);
 }

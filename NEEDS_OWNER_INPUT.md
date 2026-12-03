@@ -244,3 +244,33 @@ Two things there need you rather than me:
 - **Excluded on purpose:** medical spas (different buyer, different regulation),
   tanning salons, and beauty retail. All one line in
   `config/overture-categories.json` if you disagree.
+
+---
+
+## Trellis Sales AI — keys and accounts to connect
+
+**Status:** built and tested on branch `claude/trellis-ai-sales-system-e49wg8`; not
+deployed. Full steps are in `docs/sales-ai/README.md` §2–§3 and §8.
+
+1. **`ANTHROPIC_API_KEY`**, then a **monthly AI budget** on Sales Training → What is
+   connected. The default budget is $0, so no paid AI calls run until you set one.
+2. **`SALES_TOKEN_ENCRYPTION_KEY`** (`openssl rand -hex 32`). Required before any
+   Instagram, Gmail or Outlook connection can be stored.
+3. **Restore the paused Supabase project** and apply
+   `supabase/migrations/20261203110000_catch_up_existing_tables.sql` and
+   `20261203120000_trellis_sales_ai.sql`. I did not restore the project without your
+   go-ahead.
+4. **Fill in Trellis Product Knowledge.** It ships empty on purpose; until it is filled,
+   drafts will not state prices or features.
+5. **Optional:**
+   - `OPENAI_API_KEY`, for meaning-based search and video transcription.
+   - `META_APP_ID` and `META_APP_SECRET`, for Instagram.
+   - `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, for Gmail.
+   - `MICROSOFT_CLIENT_ID` and `MICROSOFT_CLIENT_SECRET`, for Outlook.
+   - The Twilio webhook, set to `/api/webhooks/twilio`.
+   - `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` and a private `sales-training` bucket,
+     for uploads over 4 MB.
+6. **Decide on Vercel Pro.** The 5-minute worker cron needs it, because Hobby runs crons
+   once a day. Without it, use the "check now" buttons.
+7. **Decide how to run Gmail.** A personal @gmail.com account in Testing mode needs
+   reconnecting every 7 days. A Workspace account with an Internal app does not.

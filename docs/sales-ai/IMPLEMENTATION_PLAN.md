@@ -43,14 +43,18 @@ Modules (all in `packages/core/src/sales/`):
 
 | Responsibility | Module |
 |---|---|
-| Content importing | `training/importers.ts`, `instagram/*` |
-| Video transcription | `training/transcription.ts` |
-| Sales knowledge extraction | `training/extraction.ts` |
-| Knowledge retrieval | `knowledge/retrieval.ts`, `ai/embeddings.ts` |
-| Customer response generation | `response/*` |
-| Communications integration | `mailbox/*` (Gmail, Outlook, Twilio inbound, token encryption) |
-| Feedback and analytics | `feedback/*` |
-| Cross-cutting: AI provider, budget/rate limit, queue, activity log | `ai/*`, `queue/*` |
+| Content importing | `training/trainingService.ts`, `training/instagramUrls.ts`, `training/fileStore.ts`, `training/documentText.ts` |
+| Video transcription and extraction | `training/pipeline.ts`, `training/extraction.ts`, `ai/providers.ts` |
+| Instagram (Facebook Login, Business Discovery) | `integrations/metaGraph.ts`, `integrations/instagram.ts` |
+| Knowledge retrieval | `knowledge/knowledgeBase.ts`, `knowledge/retrieval.ts` |
+| Trellis product knowledge | `product/productKnowledge.ts` |
+| Customer response generation | `agent/responseAgent.ts`, `agent/safety.ts`, `agent/drafts.ts` |
+| Approval and sending | `agent/approval.ts` (on top of the existing `comms/commsService.ts`) |
+| Communications integration | `integrations/mailbox.ts`, `integrations/mailboxSync.ts`, `integrations/twilioInbound.ts`, `integrations/secretBox.ts` |
+| Feedback, outcomes, proposals, analytics | `learning/learning.ts`, `learning/analytics.ts` |
+| AI provider, budget and rate limit, queue, wiring | `ai/llm.ts`, `ai/gateway.ts`, `queue/salesQueue.ts`, `context.ts` |
+
+The setup guide, costs, test results and limitations are in [README.md](README.md).
 
 ### Decisions worth knowing
 

@@ -20,6 +20,7 @@ import { ResponseAgent } from "./agent/responseAgent";
 import { DraftService } from "./agent/drafts";
 import { ApprovalService } from "./agent/approval";
 import { pollMailbox } from "./integrations/mailboxSync";
+import { LearningService } from "./learning/learning";
 
 /** Settings key for the name the agent signs replies with. Empty means no sign-off name. */
 export const SENDER_NAME_KEY = "sales_sender_name";
@@ -53,6 +54,7 @@ export interface SalesContext {
   agent: ResponseAgent | null;
   drafts: DraftService;
   approvals: ApprovalService;
+  learning: LearningService;
   /** Environment, kept for the mailbox OAuth configuration. */
   env: Env;
   http?: SalesHttpTransport;
@@ -119,7 +121,9 @@ export async function createSalesContext(options: SalesContextOptions): Promise<
   const drafts = new DraftService({ repos, agent, comms, now });
   const approvals = new ApprovalService({ repos, box, env, http: options.http, now, drafts, email, sms });
 
-  const base = { repos, gateway, queue, fileStore, kb, training, instagramConnected, meta, metaMissing: metaConfig.missing, box, product, comms, agent, drafts, approvals, env, http: options.http };
+  const learning = new LearningService({ repos: repos.sales, gateway, kb, now });
+
+  const base = { repos, gateway, queue, fileStore, kb, training, instagramConnected, meta, metaMissing: metaConfig.missing, box, product, comms, agent, drafts, approvals, learning, env, http: options.http };
   const handlers: JobHandlers = {
     process_item: async (job) => processTrainingItem({ repos: repos.sales, gateway: gateway!, kb, queue, fileStore, now }, String(job.payload.itemId ?? "")),
     embed_technique: async (job) => {
@@ -137,6 +141,11 @@ export async function createSalesContext(options: SalesContextOptions): Promise<
       return outcome.kind === "draft" ? `Draft ${outcome.draft.id} created.` : outcome.message;
     },
     poll_mailbox: async (job) => (await pollMailbox({ repos, box, env, http: options.http, now, queue, comms }, String(job.payload.accountId ?? ""))).message,
+    propose_techniques: async () => {
+      // Waits in the queue like every other AI job when no model is connected.
+      if (!gateway.llm) throw new AiUnavailableError(gateway.llmExplanation, "not_configured");
+      return (await learning.generateProposals()).message;
+    },
     sync_instagram_source: async (job) => syncInstagramSource({ repos: repos.sales, client: meta, box, training, now }, String(job.payload.sourceId ?? "")),
     ...(options.extraHandlers ? options.extraHandlers(base) : {}),
   };

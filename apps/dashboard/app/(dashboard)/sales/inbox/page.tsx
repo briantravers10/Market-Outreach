@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { listMailboxes, mailboxConfigFromEnv, shownDraftHash, type SalesDraft } from "@market-outreach/core";
+import { OUTCOME_LABELS, OWNER_OUTCOMES, listMailboxes, mailboxConfigFromEnv, shownDraftHash, type SalesDraft } from "@market-outreach/core";
 import { KpiTile } from "../../../../components/KpiTile";
 import { DraftView } from "../../../../components/sales/DraftView";
 import { Notice } from "../../../../components/sales/Notice";
@@ -10,6 +10,7 @@ import {
   checkMailNowAction,
   disconnectMailboxAction,
   draftFeedbackAction,
+  recordOutcomeAction,
   rejectDraftAction,
   reviseDraftAction,
   saveDraftAction,
@@ -45,6 +46,7 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
   const readiness = ctx.comms.readiness();
   const gmailMissing = mailboxConfigFromEnv("gmail", ctx.env).missing;
   const outlookMissing = mailboxConfigFromEnv("outlook", ctx.env).missing;
+  const recorded = selected?.status === "sent" ? (await sales.outcomes.list({ limit: 1000 })).filter((o) => o.draftId === selected.id) : [];
   const open = selected ? WAITING.includes(selected.status) && !selected.context.practice : false;
   const disabled = isDemoMode;
 
@@ -277,6 +279,25 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
                 <div className="spend-form-submit">
                   <button className="btn btn-ghost" type="submit" disabled={disabled}>Reject</button>
                 </div>
+              </form>
+            </div>
+          )}
+
+          {selected.status === "sent" && (
+            <div style={{ marginTop: 16 }}>
+              <div className="field-label">What happened next?</div>
+              <p className="muted" style={{ fontSize: 12.5, margin: "4px 0 8px" }}>
+                Replies are recorded automatically. Mark meetings, demos and sales here — they are credited to the techniques this
+                reply used.
+                {recorded.length > 0 && <> Recorded so far: {[...new Set(recorded.map((o) => OUTCOME_LABELS[o.kind]))].join(", ")}.</>}
+              </p>
+              <form action={recordOutcomeAction} className="btn-row">
+                <input type="hidden" name="id" value={selected.id} />
+                {OWNER_OUTCOMES.map((kind) => (
+                  <button key={kind} className="btn btn-secondary btn-small" type="submit" name="kind" value={kind} disabled={disabled}>
+                    {OUTCOME_LABELS[kind]}
+                  </button>
+                ))}
               </form>
             </div>
           )}

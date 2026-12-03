@@ -25,3 +25,5 @@ export * from "./integrations/mailbox";
 export * from "./integrations/mailboxSync";
 export * from "./integrations/twilioInbound";
 export * from "./agent/approval";
+export * from "./learning/learning";
+export * from "./learning/analytics";
