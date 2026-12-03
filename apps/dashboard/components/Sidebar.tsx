@@ -26,6 +26,7 @@ const SALES_LINKS = [
   { href: "/sales/training", label: "Sales Training" },
   { href: "/sales/knowledge", label: "Sales Knowledge Base" },
   { href: "/sales/agent", label: "AI Sales Agent" },
+  { href: "/sales/inbox", label: "Inbox & Drafts" },
   { href: "/sales/product", label: "Trellis Product Knowledge" },
 ];
 

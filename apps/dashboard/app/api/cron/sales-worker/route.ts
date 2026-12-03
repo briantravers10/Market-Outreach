@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
-import { errorMessage, runSalesWorker } from "@market-outreach/core";
+import { errorMessage, queueMailboxPolls, runSalesWorker } from "@market-outreach/core";
 import { getSalesContext } from "../../../../lib/salesData";
 
 /**
@@ -32,6 +32,8 @@ export async function GET(request: NextRequest) {
 
   try {
     const ctx = await getSalesContext();
+    // Every tick checks connected mailboxes; one live poll per mailbox at a time.
+    await queueMailboxPolls(ctx.repos, ctx.queue);
     const summary = await runSalesWorker(ctx, { workerId: `cron-${randomUUID().slice(0, 8)}`, timeBudgetMs: 50_000 });
     return NextResponse.json({ ok: true, ...summary, details: summary.details.slice(0, 50) });
   } catch (error) {

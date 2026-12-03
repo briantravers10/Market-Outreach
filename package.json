@@ -36,7 +36,8 @@
     "test-voice": "npx tsx scripts/test-voice.ts",
     "test-sales-training": "npx tsx scripts/test-sales-training.ts",
     "test-sales-instagram": "npx tsx scripts/test-sales-instagram.ts",
-    "test-sales-agent": "npx tsx scripts/test-sales-agent.ts"
+    "test-sales-agent": "npx tsx scripts/test-sales-agent.ts",
+    "test-sales-comms": "tsx scripts/test-sales-comms.ts"
   },
   "devDependencies": {
     "typescript": "^5.6.3",

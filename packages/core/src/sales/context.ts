@@ -18,6 +18,8 @@ import type { EmailProvider, SmsProvider } from "../comms/types";
 import { ProductKnowledge } from "./product/productKnowledge";
 import { ResponseAgent } from "./agent/responseAgent";
 import { DraftService } from "./agent/drafts";
+import { ApprovalService } from "./agent/approval";
+import { pollMailbox } from "./integrations/mailboxSync";
 
 /** Settings key for the name the agent signs replies with. Empty means no sign-off name. */
 export const SENDER_NAME_KEY = "sales_sender_name";
@@ -50,6 +52,10 @@ export interface SalesContext {
   /** Null when no AI model is connected: drafting then refuses with the reason. */
   agent: ResponseAgent | null;
   drafts: DraftService;
+  approvals: ApprovalService;
+  /** Environment, kept for the mailbox OAuth configuration. */
+  env: Env;
+  http?: SalesHttpTransport;
   handlers: JobHandlers;
 }
 
@@ -100,17 +106,20 @@ export async function createSalesContext(options: SalesContextOptions): Promise<
   const box = SecretBox.fromEnv(env);
 
   const product = new ProductKnowledge(repos.sales, gateway, now);
+  const email = options.email ?? new ResendEmailProvider(env);
+  const sms = options.sms ?? new TwilioSmsProvider(env);
   const comms = new CommsService({
     repo: repos.communications,
-    email: options.email ?? new ResendEmailProvider(env),
-    sms: options.sms ?? new TwilioSmsProvider(env),
+    email,
+    sms,
     now: () => now().toISOString(),
   });
   const senderName = ((await repos.settings.get(SENDER_NAME_KEY)) ?? "").trim() || null;
   const agent = gateway.llm ? new ResponseAgent({ gateway, kb, product, senderName }) : null;
   const drafts = new DraftService({ repos, agent, comms, now });
+  const approvals = new ApprovalService({ repos, box, env, http: options.http, now, drafts, email, sms });
 
-  const base = { repos, gateway, queue, fileStore, kb, training, instagramConnected, meta, metaMissing: metaConfig.missing, box, product, comms, agent, drafts };
+  const base = { repos, gateway, queue, fileStore, kb, training, instagramConnected, meta, metaMissing: metaConfig.missing, box, product, comms, agent, drafts, approvals, env, http: options.http };
   const handlers: JobHandlers = {
     process_item: async (job) => processTrainingItem({ repos: repos.sales, gateway: gateway!, kb, queue, fileStore, now }, String(job.payload.itemId ?? "")),
     embed_technique: async (job) => {
@@ -127,6 +136,7 @@ export async function createSalesContext(options: SalesContextOptions): Promise<
       if (outcome.kind === "blocked" && !agent) throw new AiUnavailableError(gateway.llmExplanation, "not_configured");
       return outcome.kind === "draft" ? `Draft ${outcome.draft.id} created.` : outcome.message;
     },
+    poll_mailbox: async (job) => (await pollMailbox({ repos, box, env, http: options.http, now, queue, comms }, String(job.payload.accountId ?? ""))).message,
     sync_instagram_source: async (job) => syncInstagramSource({ repos: repos.sales, client: meta, box, training, now }, String(job.payload.sourceId ?? "")),
     ...(options.extraHandlers ? options.extraHandlers(base) : {}),
   };

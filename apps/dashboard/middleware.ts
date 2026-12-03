@@ -30,6 +30,12 @@ export async function middleware(request: NextRequest) {
   if (pathname.startsWith("/api/cron/")) {
     return NextResponse.next();
   }
+  // Provider webhooks (Twilio's incoming-text callback) carry no cookie either.
+  // They authenticate by signature: /api/webhooks/twilio verifies
+  // X-Twilio-Signature against TWILIO_AUTH_TOKEN and refuses anything else.
+  if (pathname.startsWith("/api/webhooks/")) {
+    return NextResponse.next();
+  }
 
   // A real deployment with no auth configured serves nothing at all.
   if (isMisconfigured(config)) {

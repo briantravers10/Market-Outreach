@@ -11,6 +11,8 @@ import {
   TECHNIQUE_CATEGORIES,
   classifyUpload,
   disconnectInstagram,
+  disconnectMailbox,
+  queueMailboxPolls,
   normalizeAddress,
   isProductSection,
   SENDER_NAME_KEY,
@@ -461,4 +463,78 @@ export async function removeOptOutAction(form: FormData): Promise<void> {
   await ctx.repos.sales.optOuts.remove(str(form, "id"));
   await logSalesActivity(ctx.repos.sales.activity, "owner", "opt_out_removed", `Removed an opt-out (${str(form, "address")}) — owner confirmed they asked to be contacted again.`, { level: "warn" });
   done("/sales/agent", true, "Opt-out removed.");
+}
+
+// ---------------------------------------------------------------------------
+// Inbox & Drafts
+// ---------------------------------------------------------------------------
+
+const INBOX = "/sales/inbox";
+
+/**
+ * Approve & send, or Edit & send (when `mode` is "edit", the edited body and
+ * subject from the form are what is approved and sent).
+ */
+export async function approveSendAction(form: FormData): Promise<void> {
+  if (isDemoMode) done(INBOX, false, DEMO_MESSAGE);
+  const id = str(form, "id");
+  const edit = str(form, "mode") === "edit";
+  const ctx = await getSalesContext();
+  let result;
+  try {
+    result = await ctx.approvals.approveAndSend(id, {
+      by: await actor(),
+      acknowledged: form.get("acknowledged") === "yes",
+      shownHash: edit ? undefined : str(form, "shown") || undefined,
+      body: edit ? String(form.get("body") ?? "") : undefined,
+      subject: edit ? str(form, "subject") || null : undefined,
+    });
+  } catch (error) {
+    done(INBOX, false, errorMessage(error), { draft: id });
+  }
+  done(INBOX, result!.ok, result!.message, result!.ok ? {} : { draft: id });
+}
+
+export async function saveDraftAction(form: FormData): Promise<void> {
+  if (isDemoMode) done(INBOX, false, DEMO_MESSAGE);
+  const id = str(form, "id");
+  const ctx = await getSalesContext();
+  const result = await ctx.approvals.saveEdits(id, { by: await actor(), body: String(form.get("body") ?? ""), subject: str(form, "subject") || null });
+  done(INBOX, result.ok, result.message, { draft: id });
+}
+
+export async function rejectDraftAction(form: FormData): Promise<void> {
+  if (isDemoMode) done(INBOX, false, DEMO_MESSAGE);
+  const ctx = await getSalesContext();
+  const result = await ctx.approvals.reject(str(form, "id"), { by: await actor(), reason: str(form, "reason") || undefined });
+  done(INBOX, result.ok, result.message);
+}
+
+export async function draftFeedbackAction(form: FormData): Promise<void> {
+  const back = str(form, "back") || INBOX;
+  if (isDemoMode) done(back, false, DEMO_MESSAGE);
+  const id = str(form, "id");
+  const ctx = await getSalesContext();
+  const result = await ctx.approvals.feedback(id, { rating: str(form, "rating") === "negative" ? "negative" : "positive", note: str(form, "note") || undefined });
+  done(back, result.ok, result.message, { draft: id });
+}
+
+export async function disconnectMailboxAction(form: FormData): Promise<void> {
+  if (isDemoMode) done(INBOX, false, DEMO_MESSAGE);
+  const ctx = await getSalesContext();
+  await disconnectMailbox(ctx.repos, str(form, "id"));
+  done(INBOX, true, "Mailbox disconnected and its stored tokens deleted. Nothing more will be read from it or sent through it.");
+}
+
+/** Checks connected mailboxes now and drafts replies to anything new, within one request. */
+export async function checkMailNowAction(): Promise<void> {
+  if (isDemoMode) done(INBOX, false, DEMO_MESSAGE);
+  const ctx = await getSalesContext();
+  await queueMailboxPolls(ctx.repos, ctx.queue);
+  const summary = await runSalesWorker(ctx, { workerId: `inbox-${randomUUID().slice(0, 8)}`, timeBudgetMs: 50_000, limit: 20 });
+  done(
+    INBOX,
+    summary.dead === 0,
+    summary.claimed === 0 ? "Nothing new to do." : `Checked: ${summary.succeeded} step(s) done${summary.deferred ? `, ${summary.deferred} waiting (see Sales Training → What is connected)` : ""}${summary.retried ? `, ${summary.retried} to retry` : ""}.`
+  );
 }

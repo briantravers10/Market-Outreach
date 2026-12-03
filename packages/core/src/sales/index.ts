@@ -21,3 +21,7 @@ export * from "./product/productKnowledge";
 export * from "./agent/safety";
 export * from "./agent/responseAgent";
 export * from "./agent/drafts";
+export * from "./integrations/mailbox";
+export * from "./integrations/mailboxSync";
+export * from "./integrations/twilioInbound";
+export * from "./agent/approval";
