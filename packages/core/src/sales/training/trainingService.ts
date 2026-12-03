@@ -405,6 +405,63 @@ export class TrainingService {
     return sources.length;
   }
 
+  /**
+   * Records one post found by an Instagram sync. Returns false when it was
+   * already known (by shortcode — the same post added by URL counts).
+   */
+  async ingestDiscoveredMedia(
+    source: TrainingSource,
+    media: { id: string; shortcode: string | null; caption: string | null; mediaType: string; mediaProductType: string | null; permalink: string | null; timestamp: string | null; mediaUrl: string | null }
+  ): Promise<{ created: boolean; itemId: string | null }> {
+    const dedupeKey = media.shortcode ? `ig:${media.shortcode}` : `igid:${media.id}`;
+    if (await this.deps.repos.training.getItemByDedupeKey(dedupeKey)) return { created: false, itemId: null };
+    const isVideo = media.mediaType === "VIDEO" || media.mediaProductType === "REELS";
+    const caption = media.caption?.trim() || null;
+    const canTranscribe = isVideo && Boolean(media.mediaUrl) && source.allowMediaDownload;
+    const processable = Boolean(caption) || canTranscribe;
+    const item = this.newItem(source.id, dedupeKey, isVideo ? "reel" : "post", {
+      externalId: media.id,
+      title: caption ? caption.split("\n")[0].slice(0, 90) : `@${source.instagramUsername ?? ""} ${isVideo ? "reel" : "post"}`,
+      permalink: media.permalink,
+      caption,
+      mediaType: media.mediaType,
+      // Only video URLs are kept: they are what transcription needs. They expire
+      // within days; a later sync refreshes nothing already learned.
+      mediaUrl: isVideo ? media.mediaUrl : null,
+      publishedAt: media.timestamp,
+      coverage: caption ? "caption_only" : "unknown",
+      status: processable ? "pending" : "needs_input",
+      error: processable
+        ? null
+        : isVideo && !media.mediaUrl
+          ? "Instagram returned no caption and no downloadable video for this post. Paste a transcript or upload the video."
+          : isVideo
+            ? "No caption. Allow media downloads on this source to transcribe it, or paste a transcript."
+            : "Instagram returned no caption for this post. Paste what it says, or upload a screenshot.",
+      metadata: { mediaProductType: media.mediaProductType, fromSync: true },
+    });
+    const inserted = await this.deps.repos.training.insertItemIfNew(item);
+    if (!inserted) return { created: false, itemId: null };
+    if (processable) await this.enqueueItem(item.id);
+    return { created: true, itemId: item.id };
+  }
+
+  /** After an account is connected, sources that were waiting for it start syncing. */
+  async onInstagramConnected(): Promise<number> {
+    const waiting = await this.deps.repos.training.listSources({ kind: "instagram_account" });
+    let queued = 0;
+    for (const source of waiting) {
+      if (source.status === "needs_connection") {
+        await this.deps.repos.training.updateSource({ ...source, status: "pending", notes: null, updatedAt: this.now().toISOString() });
+      }
+      if (source.enabled) {
+        await this.deps.queue.enqueue("sync_instagram_source", { sourceId: source.id }, { dedupeKey: `sync:${source.id}` });
+        queued += 1;
+      }
+    }
+    return queued;
+  }
+
   async reprocessItem(itemId: string): Promise<void> {
     await this.enqueueItem(itemId);
   }

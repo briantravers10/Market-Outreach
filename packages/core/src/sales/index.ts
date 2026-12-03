@@ -13,3 +13,7 @@ export * from "./training/extraction";
 export * from "./training/trainingService";
 export * from "./training/pipeline";
 export * from "./context";
+export * from "./integrations/http";
+export * from "./integrations/secretBox";
+export * from "./integrations/metaGraph";
+export * from "./integrations/instagram";

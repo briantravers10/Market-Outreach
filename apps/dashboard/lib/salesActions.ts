@@ -10,6 +10,7 @@ import {
   MAX_UPLOAD_BYTES,
   TECHNIQUE_CATEGORIES,
   classifyUpload,
+  disconnectInstagram,
   errorMessage,
   logSalesActivity,
   runSalesWorker,
@@ -318,4 +319,15 @@ export async function deleteTechniqueAction(form: FormData): Promise<void> {
   const ctx = await getSalesContext();
   await ctx.kb.delete(str(form, "id"), await actor());
   done("/sales/knowledge", true, "Technique deleted.");
+}
+
+// ---------------------------------------------------------------------------
+// Instagram
+// ---------------------------------------------------------------------------
+
+export async function disconnectInstagramAction(): Promise<void> {
+  if (isDemoMode) done("/sales/instagram", false, DEMO_MESSAGE);
+  const ctx = await getSalesContext();
+  await disconnectInstagram(ctx.repos.sales);
+  done("/sales/instagram", true, "Instagram disconnected and its stored token deleted. You can also remove the app in Facebook settings → Business Integrations.");
 }

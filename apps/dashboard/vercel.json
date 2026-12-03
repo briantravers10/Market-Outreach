@@ -20,6 +20,14 @@
     {
       "path": "/api/cron/lookup-directories",
       "schedule": "8,23,38,53 * * * *"
+    },
+    {
+      "path": "/api/cron/sales-worker",
+      "schedule": "*/5 * * * *"
+    },
+    {
+      "path": "/api/cron/sales-daily",
+      "schedule": "17 14 * * *"
     }
   ]
 }

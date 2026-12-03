@@ -8,6 +8,10 @@ import { selectFileStore, type FileStore } from "./training/fileStore";
 import { processTrainingItem } from "./training/pipeline";
 import { TrainingService } from "./training/trainingService";
 import { logSalesActivity } from "./util";
+import { syncInstagramSource } from "./integrations/instagram";
+import { MetaGraphClient, metaConfigFromEnv } from "./integrations/metaGraph";
+import { SecretBox } from "./integrations/secretBox";
+import type { SalesHttpTransport } from "./integrations/http";
 
 /**
  * One place that wires the Sales AI services together from the environment.
@@ -27,6 +31,11 @@ export interface SalesContext {
   kb: KnowledgeBase;
   training: TrainingService;
   instagramConnected: boolean;
+  /** Null when META_APP_ID / META_APP_SECRET are missing (listed in metaMissing). */
+  meta: MetaGraphClient | null;
+  metaMissing: string[];
+  /** Null when SALES_TOKEN_ENCRYPTION_KEY is missing or malformed. */
+  box: SecretBox | null;
   handlers: JobHandlers;
 }
 
@@ -39,6 +48,8 @@ export interface SalesContextOptions {
   gateway?: AiGateway;
   fileStore?: FileStore | null;
   now?: () => Date;
+  /** Stubbed HTTP for the integrations in tests. */
+  http?: SalesHttpTransport;
   extraHandlers?: (ctx: Omit<SalesContext, "handlers">) => JobHandlers;
 }
 
@@ -67,13 +78,18 @@ export async function createSalesContext(options: SalesContextOptions): Promise<
   const instagramConnected = (await repos.sales.integrations.list("instagram")).some((a) => a.status === "connected");
   const training = new TrainingService({ repos: repos.sales, queue, fileStore, instagramConnected, now });
 
-  const base = { repos, gateway, queue, fileStore, kb, training, instagramConnected };
+  const metaConfig = metaConfigFromEnv(env);
+  const meta = metaConfig.config ? new MetaGraphClient(metaConfig.config, options.http) : null;
+  const box = SecretBox.fromEnv(env);
+
+  const base = { repos, gateway, queue, fileStore, kb, training, instagramConnected, meta, metaMissing: metaConfig.missing, box };
   const handlers: JobHandlers = {
     process_item: async (job) => processTrainingItem({ repos: repos.sales, gateway: gateway!, kb, queue, fileStore, now }, String(job.payload.itemId ?? "")),
     embed_technique: async (job) => {
       const done = await kb.embed(String(job.payload.techniqueId ?? ""));
       return done ? "Embedded." : "Nothing to embed (no embedding provider, or the technique is gone).";
     },
+    sync_instagram_source: async (job) => syncInstagramSource({ repos: repos.sales, client: meta, box, training, now }, String(job.payload.sourceId ?? "")),
     ...(options.extraHandlers ? options.extraHandlers(base) : {}),
   };
   return { ...base, handlers };
