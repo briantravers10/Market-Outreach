@@ -21,6 +21,12 @@ import { DraftService } from "./agent/drafts";
 import { ApprovalService } from "./agent/approval";
 import { pollMailbox } from "./integrations/mailboxSync";
 import { LearningService } from "./learning/learning";
+import { TeachService } from "./teach/teachService";
+import { LessonReview } from "./teach/lessonReview";
+import { EditLearning } from "./teach/editLearning";
+import { classifyTeachLink, parseTeachInput } from "./teach/inputParser";
+import { LinkUnavailableError, youtubeChannelUploads, type LinkFetchDeps } from "./teach/linkFetch";
+import { errorMessage } from "./util";
 
 /** Settings key for the name the agent signs replies with. Empty means no sign-off name. */
 export const SENDER_NAME_KEY = "sales_sender_name";
@@ -55,6 +61,12 @@ export interface SalesContext {
   drafts: DraftService;
   approvals: ApprovalService;
   learning: LearningService;
+  /** "Teach your AI": one box for links, files and notes. */
+  teach: TeachService;
+  /** Approve / reject / request changes on pending lessons. */
+  review: LessonReview;
+  /** Null when no AI model is connected. */
+  editLearning: EditLearning | null;
   /** Environment, kept for the mailbox OAuth configuration. */
   env: Env;
   http?: SalesHttpTransport;
@@ -76,6 +88,8 @@ export interface SalesContextOptions {
   email?: EmailProvider;
   sms?: SmsProvider;
   extraHandlers?: (ctx: Omit<SalesContext, "handlers">) => JobHandlers;
+  /** Link reading for tests (stubbed fetch / DNS). */
+  links?: LinkFetchDeps;
 }
 
 export async function createSalesContext(options: SalesContextOptions): Promise<SalesContext> {
@@ -119,13 +133,69 @@ export async function createSalesContext(options: SalesContextOptions): Promise<
   const senderName = ((await repos.settings.get(SENDER_NAME_KEY)) ?? "").trim() || null;
   const agent = gateway.llm ? new ResponseAgent({ gateway, kb, product, senderName }) : null;
   const drafts = new DraftService({ repos, agent, comms, now });
-  const approvals = new ApprovalService({ repos, box, env, http: options.http, now, drafts, email, sms });
+  const approvals = new ApprovalService({ repos, box, env, http: options.http, now, drafts, email, sms, queue });
 
   const learning = new LearningService({ repos: repos.sales, gateway, kb, now });
 
-  const base = { repos, gateway, queue, fileStore, kb, training, instagramConnected, meta, metaMissing: metaConfig.missing, box, product, comms, agent, drafts, approvals, learning, env, http: options.http };
+  const youtubeApiKey = env.YOUTUBE_API_KEY?.trim() || undefined;
+  const links: LinkFetchDeps = { youtubeApiKey, ...(options.links ?? {}) };
+  const teach = new TeachService({ repos: repos.sales, training, instagramConnected, youtubeApiAvailable: Boolean(links.youtubeApiKey), now });
+  const review = new LessonReview({ repos: repos.sales, kb, gateway: gateway.llm ? gateway : null, queue });
+  const editLearning = gateway.llm ? new EditLearning({ repos: repos.sales, gateway, kb, now }) : null;
+
+  /** Account and channel listings: tell the submission they finished, so its progress stops waiting. */
+  const discovery = (run: (sourceId: string) => Promise<string | { message: string; problem: string }>) => async (job: { payload: Record<string, unknown>; attempts: number; maxAttempts: number }) => {
+    const sourceId = String(job.payload.sourceId ?? "");
+    try {
+      const result = await run(sourceId);
+      await teach.discoveryFinished(sourceId, typeof result === "string" ? undefined : result.problem);
+      return typeof result === "string" ? result : result.message;
+    } catch (error) {
+      if (!(error instanceof AiUnavailableError) && job.attempts >= job.maxAttempts) await teach.discoveryFinished(sourceId, errorMessage(error));
+      throw error;
+    }
+  };
+
+  const base = {
+    repos, gateway, queue, fileStore, kb, training, instagramConnected, meta, metaMissing: metaConfig.missing, box, product, comms, agent, drafts, approvals, learning,
+    teach, review, editLearning, env, http: options.http,
+  };
   const handlers: JobHandlers = {
-    process_item: async (job) => processTrainingItem({ repos: repos.sales, gateway: gateway!, kb, queue, fileStore, now }, String(job.payload.itemId ?? "")),
+    process_item: async (job) =>
+      processTrainingItem({ repos: repos.sales, gateway: gateway!, kb, queue, fileStore, links, product, now }, String(job.payload.itemId ?? "")),
+    discover_channel: discovery(async (sourceId) => {
+      const source = await repos.sales.training.getSource(sourceId);
+      if (!source || source.kind !== "youtube_channel") return "Not a YouTube channel source.";
+      if (!source.enabled) return "Source disabled; not listed.";
+      const link = source.url ? classifyTeachLink(source.url) : null;
+      const channel = link?.kind === "youtube_channel" ? { handle: link.handle, channelId: link.channelId } : { handle: null, channelId: null };
+      const submission = source.submissionId ? await repos.sales.submissions.get(source.submissionId) : null;
+      const ownerNote = submission ? parseTeachInput(submission.message).text || null : null;
+      try {
+        const { channelTitle, videos } = await youtubeChannelUploads(channel, links, 25);
+        let created = 0;
+        for (const video of videos) if ((await training.ingestChannelVideo(source, video, ownerNote)).created) created += 1;
+        await repos.sales.training.updateSource({
+          ...source,
+          label: channelTitle ? `${channelTitle} (YouTube)` : source.label,
+          status: "active",
+          lastError: null,
+          lastCheckedAt: now().toISOString(),
+          updatedAt: now().toISOString(),
+        });
+        await repos.sales.training.refreshSourceCounters(source.id);
+        return `Listed ${videos.length} video(s); ${created} new.`;
+      } catch (error) {
+        if (!(error instanceof LinkUnavailableError)) throw error;
+        await repos.sales.training.updateSource({ ...source, status: "error", lastError: error.message, updatedAt: now().toISOString() });
+        return { message: error.message, problem: error.message };
+      }
+    }),
+    learn_from_edit: async (job) => {
+      if (!editLearning) throw new AiUnavailableError(gateway.llmExplanation, "not_configured");
+      const result = await editLearning.learnFromEdit(String(job.payload.draftId ?? ""));
+      return result.lessonId ? `Proposed a lesson (${result.classification}).` : `No lesson: ${result.classification}.`;
+    },
     embed_technique: async (job) => {
       const done = await kb.embed(String(job.payload.techniqueId ?? ""));
       return done ? "Embedded." : "Nothing to embed (no embedding provider, or the technique is gone).";
@@ -146,7 +216,7 @@ export async function createSalesContext(options: SalesContextOptions): Promise<
       if (!gateway.llm) throw new AiUnavailableError(gateway.llmExplanation, "not_configured");
       return (await learning.generateProposals()).message;
     },
-    sync_instagram_source: async (job) => syncInstagramSource({ repos: repos.sales, client: meta, box, training, now }, String(job.payload.sourceId ?? "")),
+    sync_instagram_source: discovery((sourceId) => syncInstagramSource({ repos: repos.sales, client: meta, box, training, now }, sourceId)),
     ...(options.extraHandlers ? options.extraHandlers(base) : {}),
   };
   return { ...base, handlers };

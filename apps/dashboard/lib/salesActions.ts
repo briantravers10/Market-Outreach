@@ -40,6 +40,7 @@ import { parseAmountToMinor } from "./spendActions";
  */
 
 const DEMO_MESSAGE = "This is the read-only demo; nothing can be changed here.";
+const LIBRARY_PATH = "/sales/training/library";
 
 function str(form: FormData, key: string): string {
   const value = form.get(key);
@@ -72,7 +73,8 @@ function done(pathname: string, ok: boolean, message: string, extra: Record<stri
 // ---------------------------------------------------------------------------
 
 export async function addInstagramAction(form: FormData): Promise<void> {
-  if (isDemoMode) done("/sales/training", false, DEMO_MESSAGE);
+  const back = backPath(form, "/sales/training/sources");
+  if (isDemoMode) done(back, false, DEMO_MESSAGE);
   const ctx = await getSalesContext();
   const result = await ctx.training.addInstagram(str(form, "input"), {
     label: str(form, "label") || undefined,
@@ -80,25 +82,27 @@ export async function addInstagramAction(form: FormData): Promise<void> {
     caption: str(form, "caption") || undefined,
     transcript: str(form, "transcript") || undefined,
   });
-  done("/sales/training", result.ok, result.message);
+  done(back, result.ok, result.message);
 }
 
 export async function addNoteAction(form: FormData): Promise<void> {
-  if (isDemoMode) done("/sales/training", false, DEMO_MESSAGE);
+  const back = backPath(form, "/sales/training/sources");
+  if (isDemoMode) done(back, false, DEMO_MESSAGE);
   const ctx = await getSalesContext();
   const result = await ctx.training.addNote({ title: str(form, "title") || undefined, text: str(form, "text"), url: str(form, "url") || undefined });
-  done("/sales/training", result.ok, result.message);
+  done(back, result.ok, result.message);
 }
 
 /** Small files (under 4 MB) posted straight through the form. */
 export async function uploadTrainingFileAction(form: FormData): Promise<void> {
-  if (isDemoMode) done("/sales/training", false, DEMO_MESSAGE);
+  const back = backPath(form, "/sales/training/sources");
+  if (isDemoMode) done(back, false, DEMO_MESSAGE);
   const file = form.get("file");
-  if (!(file instanceof File) || file.size === 0) done("/sales/training", false, "Choose a file to upload.");
+  if (!(file instanceof File) || file.size === 0) done(back, false, "Choose a file to upload.");
   const upload = file as File;
   if (upload.size > MAX_DIRECT_UPLOAD_BYTES) {
     done(
-      "/sales/training",
+      back,
       false,
       `${upload.name} is ${(upload.size / 1024 / 1024).toFixed(1)} MB. Files over 4 MB upload directly to storage — use the large-file uploader (needs Supabase Storage).`
     );
@@ -111,7 +115,7 @@ export async function uploadTrainingFileAction(form: FormData): Promise<void> {
     title: str(form, "title") || undefined,
     transcript: str(form, "transcript") || undefined,
   });
-  done("/sales/training", result.ok, result.message);
+  done(back, result.ok, result.message);
 }
 
 /**
@@ -156,62 +160,69 @@ export async function registerUploadAction(input: {
   if (isDemoMode) return { ok: false, message: DEMO_MESSAGE };
   const ctx = await getSalesContext();
   const result = await ctx.training.registerStoredUpload(input);
-  revalidatePath("/sales/training");
+  revalidatePath("/sales/training", "layout");
   return { ok: result.ok, message: result.message };
 }
 
 export async function supplyItemTextAction(form: FormData): Promise<void> {
-  if (isDemoMode) done("/sales/training", false, DEMO_MESSAGE);
+  const back = backPath(form, "/sales/training/sources");
+  if (isDemoMode) done(back, false, DEMO_MESSAGE);
   const ctx = await getSalesContext();
   const result = await ctx.training.supplyItemText(str(form, "itemId"), {
     caption: str(form, "caption") || undefined,
     transcript: str(form, "transcript") || undefined,
   });
-  done("/sales/training", result.ok, result.message);
+  done(back, result.ok, result.message);
 }
 
 export async function setSourceEnabledAction(form: FormData): Promise<void> {
-  if (isDemoMode) done("/sales/training", false, DEMO_MESSAGE);
+  const back = backPath(form, "/sales/training/sources");
+  if (isDemoMode) done(back, false, DEMO_MESSAGE);
   const ctx = await getSalesContext();
   const enabled = str(form, "enabled") === "1";
   await ctx.training.setEnabled(str(form, "sourceId"), enabled);
-  done("/sales/training", true, enabled ? "Source enabled." : "Source disabled. Nothing new will be learned from it.");
+  done(back, true, enabled ? "Source enabled." : "Source disabled. Nothing new will be learned from it.");
 }
 
 export async function setAllowMediaAction(form: FormData): Promise<void> {
-  if (isDemoMode) done("/sales/training", false, DEMO_MESSAGE);
+  const back = backPath(form, "/sales/training/sources");
+  if (isDemoMode) done(back, false, DEMO_MESSAGE);
   const ctx = await getSalesContext();
   const allow = str(form, "allow") === "1";
   await ctx.training.setAllowMediaDownload(str(form, "sourceId"), allow);
-  done("/sales/training", true, allow ? "Media from this account may be downloaded for transcription." : "Media will not be downloaded; captions only.");
+  done(back, true, allow ? "Media from this account may be downloaded for transcription." : "Media will not be downloaded; captions only.");
 }
 
 export async function deleteSourceAction(form: FormData): Promise<void> {
-  if (isDemoMode) done("/sales/training", false, DEMO_MESSAGE);
+  const back = backPath(form, "/sales/training/sources");
+  if (isDemoMode) done(back, false, DEMO_MESSAGE);
   const ctx = await getSalesContext();
   await ctx.training.deleteSource(str(form, "sourceId"));
-  done("/sales/training", true, "Source removed. Techniques already learned from it were kept; remove them in the knowledge base if you want.");
+  done(back, true, "Source removed. Techniques already learned from it were kept; remove them in the knowledge base if you want.");
 }
 
 export async function syncSourceAction(form: FormData): Promise<void> {
-  if (isDemoMode) done("/sales/training", false, DEMO_MESSAGE);
+  const back = backPath(form, "/sales/training/sources");
+  if (isDemoMode) done(back, false, DEMO_MESSAGE);
   const ctx = await getSalesContext();
   const result = await ctx.training.requestSync(str(form, "sourceId"));
-  done("/sales/training", result.ok, result.message);
+  done(back, result.ok, result.message);
 }
 
 export async function reprocessItemAction(form: FormData): Promise<void> {
-  if (isDemoMode) done("/sales/training", false, DEMO_MESSAGE);
+  const back = backPath(form, "/sales/training/sources");
+  if (isDemoMode) done(back, false, DEMO_MESSAGE);
   const ctx = await getSalesContext();
   await ctx.training.reprocessItem(str(form, "itemId"));
-  done("/sales/training", true, "Queued to be processed again.");
+  done(back, true, "Queued to be processed again.");
 }
 
 export async function retryJobAction(form: FormData): Promise<void> {
-  if (isDemoMode) done("/sales/training", false, DEMO_MESSAGE);
+  const back = backPath(form, "/sales/training/sources");
+  if (isDemoMode) done(back, false, DEMO_MESSAGE);
   const ctx = await getSalesContext();
   const job = await ctx.queue.retry(str(form, "jobId"));
-  done("/sales/training", Boolean(job), job ? "Job queued to run again now." : "That job no longer exists.");
+  done(back, Boolean(job), job ? "Job queued to run again now." : "That job no longer exists.");
 }
 
 /** "Process now": runs the same worker the cron runs, for up to ~50 seconds. */
@@ -287,13 +298,13 @@ function techniqueFromForm(form: FormData): TechniqueInput | string {
 }
 
 export async function createTechniqueAction(form: FormData): Promise<void> {
-  if (isDemoMode) done("/sales/knowledge", false, DEMO_MESSAGE);
+  if (isDemoMode) done(LIBRARY_PATH, false, DEMO_MESSAGE);
   const input = techniqueFromForm(form);
-  if (typeof input === "string") done("/sales/knowledge", false, input);
+  if (typeof input === "string") done(LIBRARY_PATH, false, input);
   const ctx = await getSalesContext();
   const { technique, created } = await ctx.kb.createManual(input as TechniqueInput, await actor());
   if (created && ctx.gateway.hasEmbeddings) await ctx.queue.enqueue("embed_technique", { techniqueId: technique.id }, { dedupeKey: `embed:${technique.id}` });
-  done("/sales/knowledge", created, created ? `Added and approved “${technique.name}”.` : `That technique already exists as “${technique.name}”.`);
+  done(LIBRARY_PATH, created, created ? `Added and approved “${technique.name}”.` : `That technique already exists as “${technique.name}”.`);
 }
 
 export async function updateTechniqueAction(form: FormData): Promise<void> {
@@ -314,7 +325,7 @@ export async function updateTechniqueAction(form: FormData): Promise<void> {
 
 export async function setTechniqueStatusAction(form: FormData): Promise<void> {
   const id = str(form, "id");
-  const back = backPath(form, "/sales/knowledge");
+  const back = backPath(form, LIBRARY_PATH);
   if (isDemoMode) done(back, false, DEMO_MESSAGE);
   const status = str(form, "status") as TechniqueStatus;
   if (!["approved", "rejected", "disabled", "pending_review"].includes(status)) done(back, false, "Unknown status.");
@@ -333,10 +344,10 @@ export async function setTechniqueStatusAction(form: FormData): Promise<void> {
 }
 
 export async function deleteTechniqueAction(form: FormData): Promise<void> {
-  if (isDemoMode) done("/sales/knowledge", false, DEMO_MESSAGE);
+  if (isDemoMode) done(LIBRARY_PATH, false, DEMO_MESSAGE);
   const ctx = await getSalesContext();
   await ctx.kb.delete(str(form, "id"), await actor());
-  done("/sales/knowledge", true, "Technique deleted.");
+  done(LIBRARY_PATH, true, "Lesson deleted.");
 }
 
 // ---------------------------------------------------------------------------
@@ -598,4 +609,131 @@ export async function dismissProposalAction(form: FormData): Promise<void> {
   const ctx = await getSalesContext();
   const result = await ctx.learning.dismissProposal(str(form, "id"), await actor());
   done(ANALYTICS, result.ok, result.message);
+}
+
+// ---------------------------------------------------------------------------
+// Teach your AI / Review / Knowledge Library
+// ---------------------------------------------------------------------------
+
+const TEACH = "/sales/training";
+const REVIEW = "/sales/training/review";
+const LIBRARY = "/sales/training/library";
+
+/** Total bytes accepted through the form itself; larger files go straight to storage. */
+const MAX_TEACH_FORM_BYTES = 3.5 * 1024 * 1024;
+
+/**
+ * The single "Teach your AI" box. Called from the client composer, which has
+ * already sent any large attachments to storage and passes their paths.
+ */
+export async function teachSubmitAction(form: FormData): Promise<{ ok: boolean; message: string; submissionId?: string }> {
+  if (isDemoMode) return { ok: false, message: DEMO_MESSAGE };
+  const message = str(form, "message");
+  const files: Array<{ filename: string; mimeType: string; data: Uint8Array }> = [];
+  let total = 0;
+  for (const entry of form.getAll("files")) {
+    if (!(entry instanceof File) || entry.size === 0) continue;
+    total += entry.size;
+    if (total > MAX_TEACH_FORM_BYTES) return { ok: false, message: "Attachments sent together must be under 3.5 MB. Larger files are uploaded to storage separately." };
+    files.push({ filename: entry.name, mimeType: entry.type, data: new Uint8Array(await entry.arrayBuffer()) });
+  }
+  let storedUploads: Array<{ path: string; filename: string; mimeType: string; sizeBytes: number }> = [];
+  try {
+    const parsed = JSON.parse(str(form, "stored") || "[]") as unknown;
+    if (Array.isArray(parsed)) {
+      storedUploads = parsed
+        .filter((u): u is Record<string, unknown> => Boolean(u) && typeof u === "object")
+        .map((u) => ({ path: String(u.path ?? ""), filename: String(u.filename ?? "file"), mimeType: String(u.mimeType ?? ""), sizeBytes: Number(u.sizeBytes ?? 0) }))
+        .slice(0, 20);
+    }
+  } catch {
+    return { ok: false, message: "The attachment list was malformed; try again." };
+  }
+  try {
+    const ctx = await getSalesContext();
+    const submission = await ctx.teach.submit({ message, files, storedUploads, by: await actor() });
+    revalidatePath(TEACH, "layout");
+    const parts = [
+      submission.recognised.length ? `Got it: ${submission.recognised.length} thing(s) to learn from.` : "",
+      submission.problems.length ? `${submission.problems.length} could not be used — see below.` : "",
+    ].filter(Boolean);
+    return { ok: submission.recognised.length > 0, message: parts.join(" ") || "Nothing to learn from.", submissionId: submission.id };
+  } catch (error) {
+    return { ok: false, message: errorMessage(error) };
+  }
+}
+
+export async function retrySubmissionAction(form: FormData): Promise<void> {
+  if (isDemoMode) done(TEACH, false, DEMO_MESSAGE);
+  const ctx = await getSalesContext();
+  const count = await ctx.teach.retryFailed(str(form, "submissionId"));
+  done(TEACH, count > 0, count > 0 ? `Trying ${count} item(s) again.` : "Nothing had failed.");
+}
+
+export async function approveLessonAction(form: FormData): Promise<void> {
+  const back = backPath(form, REVIEW);
+  if (isDemoMode) done(back, false, DEMO_MESSAGE);
+  const ctx = await getSalesContext();
+  try {
+    const lesson = await ctx.review.approve(str(form, "id"), await actor());
+    done(back, true, `Approved “${lesson.name}”. It will guide replies from now on.`);
+  } catch (error) {
+    if (error && typeof error === "object" && "digest" in error) throw error;
+    done(back, false, errorMessage(error));
+  }
+}
+
+export async function rejectLessonAction(form: FormData): Promise<void> {
+  const back = backPath(form, REVIEW);
+  if (isDemoMode) done(back, false, DEMO_MESSAGE);
+  const ctx = await getSalesContext();
+  try {
+    const lesson = await ctx.review.reject(str(form, "id"), await actor());
+    done(back, true, `Rejected “${lesson.name}”. It will not be used.`);
+  } catch (error) {
+    if (error && typeof error === "object" && "digest" in error) throw error;
+    done(back, false, errorMessage(error));
+  }
+}
+
+export async function approveAllLessonsAction(form: FormData): Promise<void> {
+  const back = backPath(form, REVIEW);
+  if (isDemoMode) done(back, false, DEMO_MESSAGE);
+  const ctx = await getSalesContext();
+  const result = await ctx.review.approveAll(await actor(), { submissionId: str(form, "submissionId") || undefined });
+  done(
+    back,
+    true,
+    `Approved ${result.approved} lesson(s).` +
+      (result.heldBack ? ` ${result.heldBack} flagged as a duplicate or conflict were left for you to decide one by one.` : "")
+  );
+}
+
+export async function requestLessonChangesAction(form: FormData): Promise<void> {
+  const id = str(form, "id");
+  const back = backPath(form, REVIEW);
+  if (isDemoMode) done(back, false, DEMO_MESSAGE);
+  const ctx = await getSalesContext();
+  try {
+    const lesson = await ctx.review.requestChanges(id, str(form, "feedback"), await actor());
+    done(back, true, `Revised “${lesson.name}” — have a look and approve it if it is right now.`, { focus: id });
+  } catch (error) {
+    if (error && typeof error === "object" && "digest" in error) throw error;
+    done(back, false, errorMessage(error), { focus: id });
+  }
+}
+
+export async function setLessonActiveAction(form: FormData): Promise<void> {
+  const back = backPath(form, LIBRARY);
+  if (isDemoMode) done(back, false, DEMO_MESSAGE);
+  const ctx = await getSalesContext();
+  const active = str(form, "active") === "1";
+  try {
+    const lesson = await ctx.kb.setStatus(str(form, "id"), active ? "approved" : "disabled", await actor());
+    if (active && !lesson.embedding && ctx.gateway.hasEmbeddings) await ctx.queue.enqueue("embed_technique", { techniqueId: lesson.id }, { dedupeKey: `embed:${lesson.id}` });
+    done(back, true, active ? `“${lesson.name}” is active again.` : `“${lesson.name}” is disabled and will not be used. It stays in the library.`);
+  } catch (error) {
+    if (error && typeof error === "object" && "digest" in error) throw error;
+    done(back, false, errorMessage(error));
+  }
 }

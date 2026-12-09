@@ -23,7 +23,12 @@ export type TrainingSourceKind =
   | "document_upload"
   | "image_upload"
   | "transcript"
-  | "manual_note";
+  | "manual_note"
+  // Added by "Teach your AI": anything pasted or attached in one box.
+  | "web_page"
+  | "video_link"
+  | "youtube_channel"
+  | "teach_message";
 
 export type TrainingSourceStatus = "pending" | "active" | "error" | "needs_connection" | "manual_only";
 
@@ -44,11 +49,13 @@ export interface TrainingSource {
   itemsProcessed: number;
   itemsFailed: number;
   notes: string | null;
+  /** The "Teach your AI" submission this source came from, if any. */
+  submissionId: string | null;
   createdAt: string;
   updatedAt: string;
 }
 
-export type TrainingItemKind = "post" | "reel" | "video" | "image" | "document" | "transcript" | "note";
+export type TrainingItemKind = "post" | "reel" | "video" | "image" | "document" | "transcript" | "note" | "article" | "video_link";
 
 export type TrainingItemStatus =
   | "pending"
@@ -73,7 +80,11 @@ export type TrainingCoverage =
   | "transcript"
   | "document_text"
   | "image_text"
-  | "manual_text";
+  | "manual_text"
+  /** Readable text of a web page or article. */
+  | "page_text"
+  /** A video's public title/description only — what is said in it was not available. */
+  | "description_only";
 
 export interface TrainingItem {
   id: string;
@@ -100,6 +111,7 @@ export interface TrainingItem {
   attempts: number;
   techniquesCreated: number;
   metadata: Record<string, unknown>;
+  submissionId: string | null;
   createdAt: string;
   updatedAt: string;
   processedAt: string | null;
@@ -122,6 +134,7 @@ export const TECHNIQUE_CATEGORIES = [
   "booking_demos",
   "email_communication",
   "text_communication",
+  "communication_style",
 ] as const;
 
 export type TechniqueCategory = (typeof TECHNIQUE_CATEGORIES)[number];
@@ -139,11 +152,19 @@ export const CATEGORY_LABELS: Record<TechniqueCategory, string> = {
   booking_demos: "Booking demonstrations",
   email_communication: "Email communication",
   text_communication: "Text communication",
+  communication_style: "Your communication style",
 };
 
 export type TechniqueStatus = "pending_review" | "approved" | "rejected" | "disabled";
 
-export type TechniqueOrigin = "extracted" | "manual" | "proposed";
+export type TechniqueOrigin = "extracted" | "manual" | "proposed" | "learned_from_edit";
+
+/**
+ * How a newly learned lesson compares with what is already approved, as judged
+ * when it was learned. Shown in Review so the owner is not asked to approve the
+ * same advice twice, or advice that contradicts what they already chose.
+ */
+export type LessonRelation = "new" | "duplicate" | "refines" | "conflicts";
 
 export interface TechniquePerformance {
   timesUsed: number;
@@ -184,12 +205,58 @@ export interface SalesTechnique extends TechniquePerformance {
   updatedAt: string;
   reviewedAt: string | null;
   reviewedBy: string | null;
+  relation: LessonRelation;
+  relatedTechniqueId: string | null;
+  relationNote: string | null;
+  submissionId: string | null;
+  /** 1 when learned; +1 for every change to its wording. */
+  revision: number;
+}
+
+/** One earlier wording of a lesson, kept whenever it changes. */
+export interface TechniqueRevision {
+  id: string;
+  techniqueId: string;
+  revision: number;
+  changeKind: "created" | "ai_revision" | "edited" | "status";
+  /** The owner's words that caused it (feedback), or a short description. */
+  note: string | null;
+  snapshot: Record<string, unknown>;
+  changedBy: string | null;
+  createdAt: string;
+}
+
+export type TeachSubmissionStatus = "processing" | "needs_attention" | "done";
+
+/** One message sent from the "Teach your AI" box, and how its processing is going. */
+export interface TeachSubmission {
+  id: string;
+  message: string;
+  attachments: Array<{ name: string; kind: string }>;
+  /** What the system made of the input, one line per thing it recognised. */
+  recognised: string[];
+  /** Things it could not use, with what the owner can do instead. */
+  problems: string[];
+  status: TeachSubmissionStatus;
+  itemsDiscovered: number;
+  itemsProcessed: number;
+  itemsSkipped: number;
+  itemsFailed: number;
+  itemsNeedInput: number;
+  lessonsCreated: number;
+  /** Account or channel listings still to run; their items are not counted yet. */
+  discoveriesPending: number;
+  createdBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+  finishedAt: string | null;
 }
 
 export interface TechniqueFilter {
   status?: TechniqueStatus | TechniqueStatus[];
   category?: TechniqueCategory;
   sourceId?: string;
+  submissionId?: string;
   text?: string;
   limit?: number;
   offset?: number;
@@ -264,7 +331,9 @@ export type SalesJobKind =
   | "embed_product_entry"
   | "poll_mailbox"
   | "generate_draft"
-  | "propose_techniques";
+  | "propose_techniques"
+  | "learn_from_edit"
+  | "discover_channel";
 
 export type SalesJobStatus = "queued" | "running" | "succeeded" | "failed" | "dead" | "cancelled";
 
@@ -499,7 +568,7 @@ export interface TrainingRepository {
   getItem(id: string): Promise<TrainingItem | null>;
   getItemByDedupeKey(key: string): Promise<TrainingItem | null>;
   findItemByContentHash(hash: string, excludeId?: string): Promise<TrainingItem | null>;
-  listItems(filter?: { sourceId?: string; status?: TrainingItemStatus; limit?: number }): Promise<TrainingItem[]>;
+  listItems(filter?: { sourceId?: string; submissionId?: string; status?: TrainingItemStatus; limit?: number }): Promise<TrainingItem[]>;
   countItems(filter?: { sourceId?: string; status?: TrainingItemStatus }): Promise<number>;
   /** Recomputes found/processed/failed counters on the source from its items. */
   refreshSourceCounters(sourceId: string): Promise<void>;
@@ -515,6 +584,17 @@ export interface TechniqueRepository {
   delete(id: string): Promise<void>;
   /** Atomic counter increments, so concurrent feedback cannot lose an update. */
   incrementPerformance(id: string, field: keyof TechniquePerformance, by?: number): Promise<void>;
+  addRevision(revision: TechniqueRevision): Promise<void>;
+  listRevisions(techniqueId: string): Promise<TechniqueRevision[]>;
+}
+
+export interface TeachSubmissionRepository {
+  create(submission: TeachSubmission): Promise<TeachSubmission>;
+  update(submission: TeachSubmission): Promise<TeachSubmission>;
+  get(id: string): Promise<TeachSubmission | null>;
+  list(limit?: number): Promise<TeachSubmission[]>;
+  /** Recomputes the counters and status from the submission's items. */
+  refresh(id: string, now: string): Promise<TeachSubmission | null>;
 }
 
 export interface ProductKnowledgeRepository {
@@ -630,4 +710,5 @@ export interface SalesRepositories {
   aiUsage: AiUsageRepository;
   activity: SalesActivityRepository;
   leads: SalesLeadLookup;
+  submissions: TeachSubmissionRepository;
 }

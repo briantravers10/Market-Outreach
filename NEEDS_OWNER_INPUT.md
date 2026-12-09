@@ -258,13 +258,17 @@ deployed. Full steps are in `docs/sales-ai/README.md` §2–§3 and §8.
    Instagram, Gmail or Outlook connection can be stored.
 3. **Restore the paused Supabase project** and apply
    `supabase/migrations/20261203110000_catch_up_existing_tables.sql` and
-   `20261203120000_trellis_sales_ai.sql`. I did not restore the project without your
-   go-ahead.
+   `20261203120000_trellis_sales_ai.sql`, then `20261209120000_sales_teach_redesign.sql`
+   (additive only: new columns and two new tables, nothing dropped). I did not restore the
+   project without your go-ahead.
 4. **Fill in Trellis Product Knowledge.** It ships empty on purpose; until it is filled,
    drafts will not state prices or features.
 5. **Optional:**
    - `OPENAI_API_KEY`, for meaning-based search and video transcription.
    - `META_APP_ID` and `META_APP_SECRET`, for Instagram.
+   - `YOUTUBE_API_KEY` (YouTube Data API v3, free quota), to read whole YouTube channels
+     and full video descriptions from the Teach box. Without it, single YouTube links
+     still work from their title, and you are asked for the transcript.
    - `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, for Gmail.
    - `MICROSOFT_CLIENT_ID` and `MICROSOFT_CLIENT_SECRET`, for Outlook.
    - The Twilio webhook, set to `/api/webhooks/twilio`.

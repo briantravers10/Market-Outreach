@@ -36,7 +36,7 @@ export default async function AgentPage({ searchParams }: { searchParams: Promis
       <div className="page-header">
         <h1>AI Sales Agent</h1>
         <p>
-          Drafts replies to customers using your <Link href="/sales/knowledge">approved techniques</Link>, the{" "}
+          Drafts replies to customers using your <Link href="/sales/training/library">approved lessons</Link>, the{" "}
           <Link href="/sales/product">Trellis product knowledge</Link>, the conversation so far and what we know about the
           business. It never sends anything: every draft waits for you in <Link href="/sales/inbox">Inbox &amp; Drafts</Link>.
         </p>

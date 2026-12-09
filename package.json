@@ -38,7 +38,8 @@
     "test-sales-instagram": "npx tsx scripts/test-sales-instagram.ts",
     "test-sales-agent": "npx tsx scripts/test-sales-agent.ts",
     "test-sales-comms": "tsx scripts/test-sales-comms.ts",
-    "test-sales-feedback": "tsx scripts/test-sales-feedback.ts"
+    "test-sales-feedback": "tsx scripts/test-sales-feedback.ts",
+    "test-sales-teach": "tsx scripts/test-sales-teach.ts"
   },
   "devDependencies": {
     "typescript": "^5.6.3",

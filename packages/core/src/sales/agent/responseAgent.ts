@@ -203,6 +203,10 @@ What you may say about Trellis:
 - Do not propose specific meeting dates or times unless they appear in the conversation; ask what suits them instead.
 - List every factual claim about Trellis in "claims" with the id of the fact supporting it ("" if none — which means you should not make it).
 
+How to follow the owner's preferences:
+- <owner_preferences> are rules the owner approved about how they communicate (tone, length, phrases to use or avoid, how direct to be). They apply to every reply and override the general style guidance above, but never the rules about facts and honesty. If you followed one, include its id in technique_ids.
+- Vary your wording: do not reuse the same opening, closing or stock phrases you used earlier in this conversation, and do not repeat the example responses word for word. Never sound robotic, scripted or aggressive.
+
 How to use the techniques:
 - <techniques> are approved approaches for this kind of situation. Adapt them to this conversation; never paste them verbatim, never name them to the customer. Respect each technique's "when not to use".
 - Report the ids you actually used in technique_ids, and the fact ids you relied on in fact_ids.
@@ -314,7 +318,10 @@ export class ResponseAgent {
       boostCategories: analysis.categories,
       limit: 5,
     });
-    const techniques = found.results.filter((r) => r.score > 0.05).map((r) => r.item);
+    // Style preferences always apply, so they are given in full and do not take
+    // one of the five technique slots.
+    const preferences = await this.deps.kb.approvedStyle(input.channel);
+    const techniques = found.results.filter((r) => r.score > 0.05 && r.item.category !== "communication_style").map((r) => r.item);
     const facts = await this.deps.product.factsFor(`${query}. ${input.body.slice(0, 500)}`);
 
     const techniquesText = techniques.length
@@ -335,6 +342,11 @@ export class ResponseAgent {
       `About them:\n${describeLead(input.lead, input.businessName)}`,
       `Our analysis of their message:\nIntent: ${analysis.intent}; interest: ${analysis.interestLevel}; sentiment: ${analysis.sentiment}\nObjections: ${analysis.objections.map((o) => `${OBJECTION_LABELS[o.type]} (“${o.quote}”)`).join("; ") || "none"}\nQuestions to answer: ${analysis.questions.join("; ") || "none"}\nBuying signals: ${analysis.buyingSignals.join("; ") || "none"}`,
       `<product_facts>\n${factsText}\n</product_facts>`,
+      `<owner_preferences>\n${
+        preferences.length
+          ? preferences.map((p) => `<preference id="${p.id}">\n${p.name}: ${p.explanation}${p.recommendedResponse ? `\nFor example: ${p.recommendedResponse}` : ""}${p.whenNotToUse ? `\nExcept: ${p.whenNotToUse}` : ""}\n</preference>`).join("\n")
+          : "(none set)"
+      }\n</owner_preferences>`,
       `<techniques>\n${techniquesText}\n</techniques>`,
       wrapUntrusted("earlier conversation", conversationBlock(input), 20_000),
       wrapUntrusted("message to reply to", `${input.subject ? `Subject: ${input.subject}\n\n` : ""}${input.body}`, 12_000),
@@ -386,8 +398,8 @@ export class ResponseAgent {
     }
 
     const raw = result.data;
-    const techniqueIds = new Set(techniques.map((t) => t.id));
-    const usedTechniques = techniques.filter((t) => (raw.technique_ids ?? []).includes(t.id) && techniqueIds.has(t.id));
+    const offered = [...techniques, ...preferences];
+    const usedTechniques = offered.filter((t) => (raw.technique_ids ?? []).includes(t.id));
     const usedFacts = facts.filter((f) => (raw.fact_ids ?? []).includes(f.id) || (raw.claims ?? []).some((c) => c.fact_id === f.id));
     const warnings = [...check.problems];
     if (facts.length === 0) warnings.push("Trellis product knowledge is empty, so this reply cannot state any product facts. Add them on the Product Knowledge page.");

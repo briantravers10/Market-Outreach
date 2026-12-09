@@ -6,6 +6,8 @@ import { errorMessage, logSalesActivity, sha256 } from "../util";
 import type { SentMail } from "../integrations/mailbox";
 import { mailboxClient, type MailboxDeps } from "../integrations/mailboxSync";
 import type { DraftService } from "./drafts";
+import type { SalesQueue } from "../queue/salesQueue";
+import { meaningfulEdit } from "../teach/editLearning";
 
 /**
  * The owner's decisions on a draft: send it (as written or edited), keep it
@@ -25,6 +27,8 @@ export interface ApprovalDeps extends MailboxDeps {
   /** Fallback providers for drafts with no mailbox (Resend / Twilio). */
   email: EmailProvider;
   sms: SmsProvider;
+  /** When given, a sent draft the owner edited is queued for "learn from your edit". */
+  queue?: SalesQueue | null;
 }
 
 export type DecisionResult = { ok: true; draft: SalesDraft; message: string } | { ok: false; draft: SalesDraft | null; message: string };
@@ -179,6 +183,13 @@ export class ApprovalService {
     for (const technique of draft.techniquesUsed) {
       await this.repos.sales.techniques.incrementPerformance(technique.id, "timesApproved");
       if (edited) await this.repos.sales.techniques.incrementPerformance(technique.id, "timesEdited");
+    }
+    if (this.deps.queue && !draft.context.practice && meaningfulEdit(draft.originalBody, body)) {
+      try {
+        await this.deps.queue.enqueue("learn_from_edit", { draftId: draft.id }, { dedupeKey: `learn_edit:${draft.id}` });
+      } catch {
+        // Learning is a bonus; the message has been sent either way.
+      }
     }
     const sent = provider?.sent ?? null;
     // Bookkeeping after the message has gone: a failure here must not report

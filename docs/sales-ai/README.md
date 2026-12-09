@@ -22,9 +22,11 @@ All pages are under **Sales AI** in the sidebar. They work on desktop, iPad and 
 
 | Page | What it does |
 |---|---|
-| **Sales Training** `/sales/training` | Add Instagram accounts and posts, notes, uploads (video, audio, images, PDF/DOCX/TXT, transcripts). Turn sources on and off, sync now, see when each was last checked, counts and errors. Supply missing captions or transcripts. Run background work now. Shows what is connected, and sets the AI monthly budget and hourly limit. |
+| **Teach Your AI** `/sales/training` | One ChatGPT-style box with an attach button. Paste anything: Instagram Reels or accounts, YouTube or TikTok links, articles, email threads, scripts, or your own thoughts; attach videos, screenshots or documents. The system works out what each part is. Short words next to a link (e.g. "use this when they say it's too expensive") are treated as instructions for that material. Each submission shows progress (found, learned, skipped, needs you, failed, lessons), explains anything it could not read with what to do instead, takes pasted text for those items, and retries failures. |
+| **Review** `/sales/training/review` | Every proposed lesson: what was learned, why it works, an example customer message and your AI's answer, when it is and isn't used, and the source with a quote. **Approve**, **Reject**, **Request changes** (in plain words, e.g. "make this less pushy"; the AI rewrites it and shows the new version, still unapproved), and **Approve all**. Approve all skips lessons flagged as a duplicate of, or in conflict with, approved knowledge. |
+| **Knowledge Library** `/sales/training/library` | Active, disabled and rejected lessons with search, topic filter, disable/enable, and "Worth a look" for conflicts, duplicates and near-identical lessons. Each lesson's page (`/sales/knowledge/<id>`) has full editing and every previous version. Also: write a lesson yourself, training history, and links to sources and settings. The old `/sales/knowledge` address redirects here. |
+| **Sources & settings** `/sales/training/sources` | The previous Sales Training page, unchanged: every source and item, sync, enable/disable, the AI monthly budget and hourly limit, background work and activity. |
 | **Instagram** `/sales/instagram` | Connect your Instagram professional account (Facebook Login), see what Instagram allows, disconnect. |
-| **Sales Knowledge Base** `/sales/knowledge` | Search by meaning and wording, filter by category and status. Approve, edit, reject, disable or delete techniques, or write your own. Every technique keeps its source. |
 | **AI Sales Agent** `/sales/agent` | Practise: paste a customer message and see the draft, with revise and regenerate. Set the sign-off name. Manage the do-not-contact list. |
 | **Inbox & Drafts** `/sales/inbox` | Connect Gmail and Outlook. Every draft is shown with the customer's message, the earlier conversation, objections, buying signals, the techniques used and where they came from, the facts used, why it was written that way, and the next step. Buttons: **Approve & send**, **Edit & send**, **Save draft**, **Revise** (in plain words), **Regenerate**, **Reject**, 👍 / 👎. On sent replies: mark *Meeting booked*, *Demo booked*, *Became a customer* or *Not interested*. |
 | **Performance & Analytics** `/sales/analytics` | Drafts, sends, approval, edit, reply and positive-reply rates, meetings, demos, new customers, opt-outs and AI spend, split by channel, industry and technique. Shows suggested playbook changes to accept or dismiss. |
@@ -92,6 +94,12 @@ no paid call runs.
 | Variable | Notes |
 |---|---|
 | `OPENAI_API_KEY` | Used for embeddings (`text-embedding-3-small`) and Whisper transcription. Without it, search matches on wording only and video needs a pasted transcript. |
+
+**YouTube channels in the Teach box**
+
+| Variable | Notes |
+|---|---|
+| `YOUTUBE_API_KEY` | A YouTube Data API v3 key (Google Cloud, free daily quota). Lets the Teach box list a channel's recent uploads and read full video descriptions. Server-side only. Without it, pasting a channel explains this and asks for individual video links. |
 | `SALES_EMBEDDINGS=off` | Turns embeddings off even when the key is set. |
 
 **Choosing the model**
@@ -251,6 +259,7 @@ Pro plan. On Hobby, use **Check for replies now** (Inbox) and **Run background w
 |---|---|
 | `supabase/migrations/20261203110000_catch_up_existing_tables.sql` | Creates tables the app already used in SQLite but that had no Supabase migration. Idempotent (`IF NOT EXISTS`). |
 | `supabase/migrations/20261203120000_trellis_sales_ai.sql` | Adds the Sales AI tables (listed below). Row-level security is on and `anon` and `authenticated` access is revoked, so only the server, with the service role, can read them. |
+| `supabase/migrations/20261209120000_sales_teach_redesign.sql` | Teach redesign. **Additive only**: `ADD COLUMN IF NOT EXISTS` on sources, items and techniques (submission link, comparison with approved lessons, revision number), and two new tables, `sales_teach_submissions` and `sales_technique_revisions`, with the same RLS lockdown. Nothing is dropped, renamed or rewritten; existing techniques keep their status. |
 
 The Sales AI tables are: `sales_training_sources`, `sales_training_items`,
 `sales_techniques`, `product_knowledge`, `product_knowledge_history`, `sales_jobs`,
@@ -262,7 +271,7 @@ Locally (SQLite) the same tables are created automatically from `packages/db/src
 **The migrations have not been applied to Supabase.** The project `qfxomqoflbltwsimhdmu` is
 paused, and I did not restore it without your say-so. To apply them:
 1. Restore the project in the Supabase dashboard.
-2. Run both files in order, with `supabase db push` or the SQL editor.
+2. Run the files in order, with `supabase db push` or the SQL editor.
 
 ---
 
@@ -302,6 +311,7 @@ services are replaced by scripted stand-ins.
 | `npm run test-sales-agent` | 81 passed | opt-outs, grounding, product-knowledge versions, drafting, revise and regenerate, practice |
 | `npm run test-sales-comms` | 82 passed | Gmail and Outlook OAuth, refresh and revocation, inbox filtering, threaded sending, the approval gate, Twilio signatures |
 | `npm run test-sales-feedback` | 37 passed | outcomes, technique credit, analytics, proposals |
+| `npm run test-sales-teach` | 88 passed | the Teach box (links, files, notes, mixed), link reading (robots.txt, private addresses, JS-only pages, YouTube/TikTok limits, retries), progress counts, duplicate prevention, comparison with approved lessons, approve / reject / approve all / request changes with history, retrieval, owner preferences in drafts, learning from edits, YouTube channels, pre-redesign records |
 | Existing: `test-comms` 78, `test-manager` 173, `test-auth` 72, `test-spend` 60 | all passed | unchanged behaviour |
 
 Also passing: `npm run typecheck` and `next build`.
@@ -325,6 +335,9 @@ Browser checks with Playwright covered:
 
 ## 7. Known limitations
 
+- **YouTube** does not let apps read what is said in a video. A pasted video is learned from its public description only when that is substantial (the lesson says so); otherwise you are asked to paste the transcript or attach the video. Listing a whole channel needs `YOUTUBE_API_KEY`.
+- **TikTok** shares only a video's caption with apps, and cannot list an account's videos.
+- **Web pages** are read without a browser: pages built by JavaScript, behind a login, or that ask crawlers not to read them (robots.txt) are not read; you are asked for the text or a PDF instead.
 - **Instagram** gives no transcripts for other people's Reels. Personal accounts can't be
   read. Use outside development mode needs Meta App Review.
 - **Gmail in Testing mode** must be reconnected weekly (see §3).

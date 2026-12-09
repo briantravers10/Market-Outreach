@@ -548,7 +548,8 @@ CREATE TABLE IF NOT EXISTS sales_training_sources (
   items_failed INTEGER NOT NULL DEFAULT 0,
   notes TEXT,
   created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
+  updated_at TEXT NOT NULL,
+  submission_id TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_sales_sources_ig_user
   ON sales_training_sources(kind, instagram_username);
@@ -582,7 +583,8 @@ CREATE TABLE IF NOT EXISTS sales_training_items (
   metadata TEXT NOT NULL DEFAULT '{}',
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
-  processed_at TEXT
+  processed_at TEXT,
+  submission_id TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_sales_items_source ON sales_training_items(source_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_sales_items_status ON sales_training_items(status);
@@ -625,7 +627,12 @@ CREATE TABLE IF NOT EXISTS sales_techniques (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   reviewed_at TEXT,
-  reviewed_by TEXT
+  reviewed_by TEXT,
+  relation TEXT NOT NULL DEFAULT 'new',
+  related_technique_id TEXT,
+  relation_note TEXT,
+  submission_id TEXT,
+  revision INTEGER NOT NULL DEFAULT 1
 );
 CREATE INDEX IF NOT EXISTS idx_sales_techniques_status ON sales_techniques(status, category);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_sales_techniques_hash ON sales_techniques(content_hash);
@@ -842,3 +849,40 @@ CREATE TABLE IF NOT EXISTS sales_activity (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_sales_activity_created ON sales_activity(created_at);
+
+-- "Teach your AI": one row per message sent from the teach box, with live
+-- counters of what was found, learned, skipped and failed.
+CREATE TABLE IF NOT EXISTS sales_teach_submissions (
+  id TEXT PRIMARY KEY,
+  message TEXT NOT NULL DEFAULT '',
+  attachments TEXT NOT NULL DEFAULT '[]',
+  recognised TEXT NOT NULL DEFAULT '[]',
+  problems TEXT NOT NULL DEFAULT '[]',
+  status TEXT NOT NULL DEFAULT 'processing',
+  items_discovered INTEGER NOT NULL DEFAULT 0,
+  items_processed INTEGER NOT NULL DEFAULT 0,
+  items_skipped INTEGER NOT NULL DEFAULT 0,
+  items_failed INTEGER NOT NULL DEFAULT 0,
+  items_need_input INTEGER NOT NULL DEFAULT 0,
+  lessons_created INTEGER NOT NULL DEFAULT 0,
+  discoveries_pending INTEGER NOT NULL DEFAULT 0,
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  finished_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_sales_teach_submissions_created ON sales_teach_submissions(created_at);
+
+-- Every earlier wording of a lesson (technique). Written before each change,
+-- so an edit or an AI revision can always be traced and compared.
+CREATE TABLE IF NOT EXISTS sales_technique_revisions (
+  id TEXT PRIMARY KEY,
+  technique_id TEXT NOT NULL,
+  revision INTEGER NOT NULL,
+  change_kind TEXT NOT NULL,
+  note TEXT,
+  snapshot TEXT NOT NULL DEFAULT '{}',
+  changed_by TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_sales_technique_revisions_technique ON sales_technique_revisions(technique_id, revision);

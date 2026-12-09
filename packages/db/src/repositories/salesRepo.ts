@@ -36,6 +36,9 @@ import type {
   TechniqueFilter,
   TechniquePerformance,
   TechniqueRepository,
+  TechniqueRevision,
+  TeachSubmission,
+  TeachSubmissionRepository,
   TrainingItem,
   TrainingItemStatus,
   TrainingRepository,
@@ -153,6 +156,7 @@ const SOURCE_SPEC: readonly ColumnSpec[] = [
   ["itemsProcessed", "items_processed", "int"],
   ["itemsFailed", "items_failed", "int"],
   ["notes", "notes", "text"],
+  ["submissionId", "submission_id", "text"],
   ["createdAt", "created_at", "text"],
   ["updatedAt", "updated_at", "text"],
 ];
@@ -182,6 +186,7 @@ const ITEM_SPEC: readonly ColumnSpec[] = [
   ["attempts", "attempts", "int"],
   ["techniquesCreated", "techniques_created", "int"],
   ["metadata", "metadata", "json"],
+  ["submissionId", "submission_id", "text"],
   ["createdAt", "created_at", "text"],
   ["updatedAt", "updated_at", "text"],
   ["processedAt", "processed_at", "text"],
@@ -278,12 +283,16 @@ class SqlTrainingRepository implements TrainingRepository {
     return row ? this.item(row) : null;
   }
 
-  async listItems(filter: { sourceId?: string; status?: TrainingItemStatus; limit?: number } = {}): Promise<TrainingItem[]> {
+  async listItems(filter: { sourceId?: string; submissionId?: string; status?: TrainingItemStatus; limit?: number } = {}): Promise<TrainingItem[]> {
     const clauses: string[] = [];
     const params: Record<string, unknown> = {};
     if (filter.sourceId) {
       clauses.push("source_id = @sourceId");
       params.sourceId = filter.sourceId;
+    }
+    if (filter.submissionId) {
+      clauses.push("submission_id = @submissionId");
+      params.submissionId = filter.submissionId;
     }
     if (filter.status) {
       clauses.push("status = @status");
@@ -377,6 +386,22 @@ const TECHNIQUE_SPEC: readonly ColumnSpec[] = [
   ["updatedAt", "updated_at", "text"],
   ["reviewedAt", "reviewed_at", "text"],
   ["reviewedBy", "reviewed_by", "text"],
+  ["relation", "relation", "text"],
+  ["relatedTechniqueId", "related_technique_id", "text"],
+  ["relationNote", "relation_note", "text"],
+  ["submissionId", "submission_id", "text"],
+  ["revision", "revision", "int"],
+];
+
+const REVISION_SPEC: readonly ColumnSpec[] = [
+  ["id", "id", "text"],
+  ["techniqueId", "technique_id", "text"],
+  ["revision", "revision", "int"],
+  ["changeKind", "change_kind", "text"],
+  ["note", "note", "text"],
+  ["snapshot", "snapshot", "json"],
+  ["changedBy", "changed_by", "text"],
+  ["createdAt", "created_at", "text"],
 ];
 
 /** Counter columns callers may bump. Anything else is refused rather than interpolated. */
@@ -407,6 +432,10 @@ function techniqueWhere(filter: TechniqueFilter): { where: string; params: Recor
     clauses.push("source_id = @sourceId");
     params.sourceId = filter.sourceId;
   }
+  if (filter.submissionId) {
+    clauses.push("submission_id = @submissionId");
+    params.submissionId = filter.submissionId;
+  }
   if (filter.text?.trim()) {
     clauses.push(
       `(LOWER(name) LIKE @text OR LOWER(explanation) LIKE @text OR LOWER(example_objection) LIKE @text
@@ -426,6 +455,9 @@ class SqlTechniqueRepository implements TechniqueRepository {
     t.channels = Array.isArray(t.channels) ? t.channels : [];
     t.tags = Array.isArray(t.tags) ? t.tags : [];
     t.embedding = Array.isArray(t.embedding) ? t.embedding : null;
+    // Rows written before the redesign have no comparison and count as revision 1.
+    t.relation = t.relation ?? "new";
+    t.revision = t.revision || 1;
     return t;
   }
 
@@ -476,6 +508,115 @@ class SqlTechniqueRepository implements TechniqueRepository {
     await this.db
       .prepare(`UPDATE sales_techniques SET ${column} = ${column} + @by WHERE id = @id`)
       .run({ id, by: Math.trunc(by) });
+  }
+
+  async addRevision(revision: TechniqueRevision): Promise<void> {
+    await this.db.prepare(insertSql("sales_technique_revisions", REVISION_SPEC)).run(toRow(REVISION_SPEC, revision));
+  }
+
+  async listRevisions(techniqueId: string): Promise<TechniqueRevision[]> {
+    const rows = await this.db
+      .prepare("SELECT * FROM sales_technique_revisions WHERE technique_id = ? ORDER BY revision DESC, created_at DESC LIMIT 100")
+      .all(techniqueId);
+    return rows.map((r) => {
+      const rev = fromRow<TechniqueRevision>(REVISION_SPEC, r as Record<string, unknown>);
+      rev.snapshot = rev.snapshot ?? {};
+      return rev;
+    });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// "Teach your AI" submissions
+// ---------------------------------------------------------------------------
+
+const SUBMISSION_SPEC: readonly ColumnSpec[] = [
+  ["id", "id", "text"],
+  ["message", "message", "text"],
+  ["attachments", "attachments", "json"],
+  ["recognised", "recognised", "json"],
+  ["problems", "problems", "json"],
+  ["status", "status", "text"],
+  ["itemsDiscovered", "items_discovered", "int"],
+  ["itemsProcessed", "items_processed", "int"],
+  ["itemsSkipped", "items_skipped", "int"],
+  ["itemsFailed", "items_failed", "int"],
+  ["itemsNeedInput", "items_need_input", "int"],
+  ["lessonsCreated", "lessons_created", "int"],
+  ["discoveriesPending", "discoveries_pending", "int"],
+  ["createdBy", "created_by", "text"],
+  ["createdAt", "created_at", "text"],
+  ["updatedAt", "updated_at", "text"],
+  ["finishedAt", "finished_at", "text"],
+];
+
+class SqlTeachSubmissionRepository implements TeachSubmissionRepository {
+  constructor(private readonly db: SqlClient) {}
+
+  private map(row: unknown): TeachSubmission {
+    const s = fromRow<TeachSubmission>(SUBMISSION_SPEC, row as Record<string, unknown>);
+    s.attachments = Array.isArray(s.attachments) ? s.attachments : [];
+    s.recognised = Array.isArray(s.recognised) ? s.recognised : [];
+    s.problems = Array.isArray(s.problems) ? s.problems : [];
+    s.message = s.message ?? "";
+    return s;
+  }
+
+  async create(submission: TeachSubmission): Promise<TeachSubmission> {
+    await this.db.prepare(insertSql("sales_teach_submissions", SUBMISSION_SPEC)).run(toRow(SUBMISSION_SPEC, submission));
+    return submission;
+  }
+
+  async update(submission: TeachSubmission): Promise<TeachSubmission> {
+    await this.db.prepare(updateSql("sales_teach_submissions", SUBMISSION_SPEC)).run(toRow(SUBMISSION_SPEC, submission));
+    return submission;
+  }
+
+  async get(id: string): Promise<TeachSubmission | null> {
+    const row = await this.db.prepare("SELECT * FROM sales_teach_submissions WHERE id = ?").get(id);
+    return row ? this.map(row) : null;
+  }
+
+  async list(limit = 20): Promise<TeachSubmission[]> {
+    const rows = await this.db
+      .prepare(`SELECT * FROM sales_teach_submissions ORDER BY created_at DESC LIMIT ${clampLimit(limit, 20, 200)}`)
+      .all();
+    return rows.map((r) => this.map(r));
+  }
+
+  async refresh(id: string, now: string): Promise<TeachSubmission | null> {
+    const current = await this.get(id);
+    if (!current) return null;
+    const row = (await this.db
+      .prepare(
+        `SELECT COUNT(*) AS found,
+                COALESCE(SUM(CASE WHEN status = 'processed' THEN 1 ELSE 0 END), 0) AS processed,
+                COALESCE(SUM(CASE WHEN status = 'skipped' THEN 1 ELSE 0 END), 0) AS skipped,
+                COALESCE(SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END), 0) AS failed,
+                COALESCE(SUM(CASE WHEN status = 'needs_input' THEN 1 ELSE 0 END), 0) AS need_input,
+                COALESCE(SUM(CASE WHEN status IN ('pending', 'queued', 'transcribing', 'extracting') THEN 1 ELSE 0 END), 0) AS in_flight,
+                COALESCE(SUM(techniques_created), 0) AS lessons
+         FROM sales_training_items WHERE submission_id = ?`
+      )
+      .get(id)) as Record<string, unknown>;
+    const n = (key: string) => Number(row?.[key] ?? 0);
+    const inFlight = n("in_flight") > 0 || current.discoveriesPending > 0;
+    const attention = n("failed") > 0 || n("need_input") > 0 || (n("found") === 0 && current.problems.length > 0);
+    const status: TeachSubmission["status"] = inFlight ? "processing" : attention ? "needs_attention" : "done";
+    const updated: TeachSubmission = {
+      ...current,
+      itemsDiscovered: n("found"),
+      itemsProcessed: n("processed"),
+      itemsSkipped: n("skipped"),
+      itemsFailed: n("failed"),
+      itemsNeedInput: n("need_input"),
+      lessonsCreated: n("lessons"),
+      status,
+      updatedAt: now,
+      finishedAt: inFlight ? null : current.finishedAt ?? now,
+    };
+    await this.update(updated);
+    return updated;
   }
 }
 
@@ -1244,5 +1385,6 @@ export function createSalesRepositories(db: SqlClient): SalesRepositories {
     aiUsage: new SqlAiUsageRepository(db),
     activity: new SqlSalesActivityRepository(db),
     leads: new SqlSalesLeadLookup(db),
+    submissions: new SqlTeachSubmissionRepository(db),
   };
 }

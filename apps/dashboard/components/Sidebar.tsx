@@ -23,8 +23,7 @@ const LINKS = [
  * writes for approval. Grouped so it is obvious these pages work together.
  */
 const SALES_LINKS = [
-  { href: "/sales/training", label: "Sales Training" },
-  { href: "/sales/knowledge", label: "Sales Knowledge Base" },
+  { href: "/sales/training", label: "Teach Your AI" },
   { href: "/sales/agent", label: "AI Sales Agent" },
   { href: "/sales/inbox", label: "Inbox & Drafts" },
   { href: "/sales/analytics", label: "Performance & Analytics" },

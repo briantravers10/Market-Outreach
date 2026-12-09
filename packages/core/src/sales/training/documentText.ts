@@ -25,7 +25,7 @@ export function classifyUpload(filename: string, mimeType: string): UploadKind {
   if (mime.startsWith("image/") || /\.(png|jpe?g|gif|webp)$/.test(name)) return "image";
   if (mime === "application/pdf" || name.endsWith(".pdf")) return "pdf";
   if (name.endsWith(".docx") || mime === "application/vnd.openxmlformats-officedocument.wordprocessingml.document") return "docx";
-  if (mime.startsWith("text/") || mime === "application/json" || /\.(txt|md|markdown|csv|json|html?)$/.test(name)) return "text";
+  if (mime.startsWith("text/") || mime === "application/json" || mime === "message/rfc822" || /\.(txt|md|markdown|csv|json|html?|eml)$/.test(name)) return "text";
   return "unsupported";
 }
 

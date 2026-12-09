@@ -8,6 +8,9 @@ import { errorMessage, logSalesActivity, normalizeForHash, sha256 } from "../uti
 import { classifyUpload, imageMediaType } from "./documentText";
 import { extractTechniques, type ExtractionInput } from "./extraction";
 import type { FileStore } from "./fileStore";
+import type { ProductKnowledge } from "../product/productKnowledge";
+import { fetchWebPage, LinkUnavailableError, tiktokVideoInfo, youtubeVideoInfo, type LinkFetchDeps } from "../teach/linkFetch";
+import type { AssistantProfile } from "../teach/profile";
 
 /**
  * The Sales Training Agent's work loop for one item:
@@ -30,7 +33,72 @@ export interface TrainingPipelineDeps {
   fileStore: FileStore | null;
   /** Downloads Instagram media. Injectable so tests never touch the network. */
   fetchMedia?: (url: string, maxBytes: number) => Promise<{ data: Uint8Array; mimeType: string }>;
+  /** Reads pasted links (web pages, YouTube, TikTok). Injectable for tests. */
+  links?: LinkFetchDeps;
+  /** Product facts, so lessons are adapted to what the business actually offers. */
+  product?: ProductKnowledge | null;
+  profile?: AssistantProfile;
   now?: () => Date;
+}
+
+const MIN_VIDEO_DESCRIPTION = 200;
+const MIN_TIKTOK_CAPTION = 80;
+
+/**
+ * Reads a pasted link through legitimate, public means only. Returns what
+ * should be saved on the item; a LinkUnavailableError means the owner has to
+ * supply the content another way, and is never papered over with guesses.
+ */
+async function fetchLinkContent(item: TrainingItem, deps: LinkFetchDeps): Promise<Partial<TrainingItem>> {
+  const url = item.permalink ?? "";
+  const kind = String(item.metadata.fetch ?? "");
+  if (kind === "web") {
+    const page = await fetchWebPage(url, deps);
+    return { title: item.title ?? page.title, extractedText: page.text, coverage: "page_text", metadata: { ...item.metadata, fetched: true, pageDescription: page.description } };
+  }
+  if (kind === "youtube") {
+    const info = await youtubeVideoInfo(String(item.metadata.videoId ?? ""), url, deps);
+    const description = info.description ?? "";
+    if (description.length < MIN_VIDEO_DESCRIPTION) {
+      throw new LinkUnavailableError(
+        `I found the video${info.title ? ` "${info.title}"` : ""}${info.author ? ` by ${info.author}` : ""}, but YouTube does not let apps read what is said in it, and its public description is ${description ? "too short to learn from" : "not available"}. Paste the transcript (YouTube: … → Show transcript), or download the video and attach it.`
+      );
+    }
+    return {
+      title: item.title ?? info.title,
+      caption: description,
+      coverage: "description_only",
+      publishedAt: item.publishedAt ?? info.publishedAt,
+      metadata: { ...item.metadata, fetched: true, author: info.author },
+    };
+  }
+  if (kind === "tiktok") {
+    const info = await tiktokVideoInfo(url, deps);
+    const caption = info.description ?? "";
+    if (caption.length < MIN_TIKTOK_CAPTION) {
+      throw new LinkUnavailableError(
+        `I found the TikTok${info.author ? ` by ${info.author}` : ""}, but TikTok only shares its caption with apps${caption ? ", which is too short to learn from" : ""}, not what is said in it. Paste what is said, or save the video and attach it.`
+      );
+    }
+    return { title: item.title ?? info.title, caption, coverage: "description_only", metadata: { ...item.metadata, fetched: true, author: info.author } };
+  }
+  return { metadata: { ...item.metadata, fetched: true } };
+}
+
+/** A short description of the business and the owner's stated preferences, to adapt lessons to. */
+async function businessContext(deps: TrainingPipelineDeps, query: string): Promise<string | null> {
+  const parts: string[] = [];
+  if (deps.product) {
+    try {
+      const facts = await deps.product.factsFor(query, { maxChars: 3000, extra: 4 });
+      if (facts.length) parts.push(`Product facts:\n${facts.map((f) => `- ${f.title}: ${f.body.replace(/\s+/g, " ").slice(0, 300)}`).join("\n")}`);
+    } catch {
+      // Context is a nicety; extraction still works without it.
+    }
+  }
+  const style = await deps.repos.techniques.list({ status: "approved", category: "communication_style", limit: 20 });
+  if (style.length) parts.push(`Owner preferences (approved):\n${style.map((t) => `- ${t.name}: ${t.explanation}`).join("\n")}`);
+  return parts.length ? parts.join("\n\n") : null;
 }
 
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
@@ -76,10 +144,29 @@ export async function processTrainingItem(deps: TrainingPipelineDeps, itemId: st
     await repos.training.updateItem(item);
   };
 
+  const refreshCounters = async () => {
+    await repos.training.refreshSourceCounters(item.sourceId);
+    if (item.submissionId) await repos.submissions.refresh(item.submissionId, now().toISOString());
+  };
+
   try {
+    // --- Pasted links --------------------------------------------------------
+    if (item.metadata.fetch && !item.metadata.fetched && !item.caption && !item.transcript && !item.extractedText) {
+      await save({ status: "extracting" });
+      try {
+        await save(await fetchLinkContent(item, deps.links ?? {}));
+      } catch (error) {
+        if (!(error instanceof LinkUnavailableError)) throw error;
+        await save({ status: "needs_input", error: error.message });
+        await refreshCounters();
+        return "Needs input.";
+      }
+    }
+
     const filename = String(item.metadata.filename ?? item.title ?? "upload");
     const uploadKind = item.storagePath ? classifyUpload(filename, item.mimeType ?? "") : null;
     const notes: string[] = [];
+    if (item.coverage === "description_only") notes.push("Only the video's public description was read, not what is said in it. Paste the transcript or attach the video to learn from the spoken content.");
     const extraction: ExtractionInput = {
       sourceLabel: source?.label ?? "Unknown source",
       title: item.title,
@@ -88,6 +175,8 @@ export async function processTrainingItem(deps: TrainingPipelineDeps, itemId: st
       documentText: item.extractedText,
       images: [],
       pdfBase64: null,
+      ownerNote: typeof item.metadata.ownerNote === "string" ? item.metadata.ownerNote : null,
+      profile: deps.profile,
     };
     let binaryDigest: string | null = null;
 
@@ -152,7 +241,7 @@ export async function processTrainingItem(deps: TrainingPipelineDeps, itemId: st
         status: "needs_input",
         error: notes.join(" ") || "There is nothing readable in this item yet. Paste a caption or transcript.",
       });
-      await repos.training.refreshSourceCounters(item.sourceId);
+      await refreshCounters();
       return "Needs input.";
     }
 
@@ -162,13 +251,17 @@ export async function processTrainingItem(deps: TrainingPipelineDeps, itemId: st
       const duplicate = await repos.training.findItemByContentHash(contentHash, item.id);
       if (duplicate) {
         await save({ contentHash, status: "skipped", error: `Same content as an item already learned (${duplicate.title ?? duplicate.permalink ?? duplicate.id}).` });
-        await repos.training.refreshSourceCounters(item.sourceId);
+        await refreshCounters();
         return "Duplicate content; skipped.";
       }
     }
 
     // --- Extraction -------------------------------------------------------
     await save({ status: "extracting", contentHash });
+    const query = [item.title, extraction.ownerNote, readableText.slice(0, 1500)].filter(Boolean).join("\n");
+    const related = (await deps.kb.search(query, { approvedOnly: true, limit: 8 })).results.map((r) => r.item);
+    extraction.approved = related.map((t) => ({ id: t.id, name: t.name, summary: `${t.explanation} Response: ${t.recommendedResponse}`.replace(/\s+/g, " ").slice(0, 400) }));
+    extraction.businessContext = await businessContext(deps, query);
     const result = await extractTechniques(deps.gateway, extraction, item.id);
 
     let created = 0;
@@ -179,6 +272,11 @@ export async function processTrainingItem(deps: TrainingPipelineDeps, itemId: st
         sourceLabel: source?.label ?? null,
         sourceUrl: item.permalink ?? source?.url ?? null,
         sourceExcerpt: technique.sourceExcerpt,
+      }, {
+        relation: technique.relation,
+        relatedTechniqueId: technique.relatedTechniqueId,
+        relationNote: technique.relationNote || null,
+        submissionId: item.submissionId,
       });
       if (isNew) {
         created += 1;
@@ -222,7 +320,7 @@ export async function processTrainingItem(deps: TrainingPipelineDeps, itemId: st
       error: result.isSalesContent ? (notes.join(" ") || null) : `Not sales training material. ${result.summary}`.trim(),
       metadata: { ...item.metadata, summary: result.summary, extractedCount: result.techniques.length },
     });
-    await repos.training.refreshSourceCounters(item.sourceId);
+    await refreshCounters();
     await logSalesActivity(
       repos.activity,
       "training_agent",
@@ -237,7 +335,7 @@ export async function processTrainingItem(deps: TrainingPipelineDeps, itemId: st
     const message = errorMessage(error);
     const deferred = error instanceof AiUnavailableError;
     await save({ status: deferred ? "queued" : "failed", error: message });
-    await repos.training.refreshSourceCounters(item.sourceId);
+    await refreshCounters();
     if (!deferred) {
       await logSalesActivity(repos.activity, "training_agent", "item_failed", `Could not process ${item.title ?? item.permalink ?? item.id}: ${message}`, {
         level: "error",

@@ -24,7 +24,11 @@ export default async function TechniquePage({
   const ctx = await getSalesContext();
   const t = await ctx.repos.sales.techniques.get(id);
   if (!t) notFound();
-  const item = t.sourceItemId ? await ctx.repos.sales.training.getItem(t.sourceItemId) : null;
+  const [item, revisions, related] = await Promise.all([
+    t.sourceItemId ? ctx.repos.sales.training.getItem(t.sourceItemId) : null,
+    ctx.kb.history(t.id),
+    t.relatedTechniqueId ? ctx.repos.sales.techniques.get(t.relatedTechniqueId) : null,
+  ]);
   const back = `/sales/knowledge/${t.id}`;
 
   const statusButton = (status: string, label: string, primary = false) => (
@@ -39,10 +43,11 @@ export default async function TechniquePage({
   return (
     <div>
       <div className="page-header">
-        <p className="muted" style={{ marginBottom: 4 }}><Link href="/sales/knowledge">← Knowledge base</Link></p>
+        <p className="muted" style={{ marginBottom: 4 }}><Link href={t.status === "pending_review" ? "/sales/training/review" : "/sales/training/library"}>← {t.status === "pending_review" ? "Review" : "Knowledge Library"}</Link></p>
         <h1>{t.name}</h1>
         <p>
-          {CATEGORY_LABELS[t.category]} · <StatusBadge status={t.status} /> · {t.origin === "manual" ? "written by you" : t.origin === "proposed" ? "proposed from results" : "extracted by the Training Agent"}
+          {CATEGORY_LABELS[t.category]} · <StatusBadge status={t.status} /> · {t.origin === "manual" ? "written by you" : t.origin === "proposed" ? "proposed from results" : t.origin === "learned_from_edit" ? "learned from your edit" : "learned from training material"}
+          {t.revision > 1 && ` · revision ${t.revision}`}
           {t.reviewedBy && ` · reviewed by ${t.reviewedBy} ${relativeTime(t.reviewedAt)}`}
         </p>
       </div>
@@ -105,6 +110,49 @@ export default async function TechniquePage({
             message does not prove the technique caused it.
           </p>
         </div>
+      </div>
+
+      {t.relation !== "new" && (
+        <div className="panel">
+          <h2>Compared with what you already approved</h2>
+          <p style={{ marginBottom: 0 }}>
+            {t.relation === "duplicate" ? "Looks like a duplicate of" : t.relation === "conflicts" ? "Conflicts with" : "Builds on"}{" "}
+            {related ? <Link href={`/sales/knowledge/${related.id}`}>{related.name}</Link> : "a lesson that has since been removed"}
+            {t.relationNote ? ` — ${t.relationNote}` : "."}
+          </p>
+        </div>
+      )}
+
+      <div className="panel">
+        <h2>Previous versions <small>{revisions.length}</small></h2>
+        {revisions.length === 0 ? (
+          <p className="empty-state">No changes recorded yet. Every edit, AI revision and status change from now on is kept here.</p>
+        ) : (
+          <div className="revision-list">
+            {revisions.map((r) => {
+              const snap = r.snapshot as Record<string, unknown>;
+              return (
+                <details key={r.id} className="revision">
+                  <summary>
+                    <span className="mono">v{r.revision}</span>{" "}
+                    {{ created: "Created", ai_revision: "Revised by AI", edited: "Edited", status: "Status" }[r.changeKind]}
+                    {r.note ? ` — ${r.note}` : ""} <span className="muted">· {r.changedBy ?? "system"} · {relativeTime(r.createdAt)}</span>
+                  </summary>
+                  <dl className="revision-body">
+                    {(["name", "explanation", "whyItWorks", "exampleObjection", "recommendedResponse", "whenToUse", "whenNotToUse", "status"] as const).map((key) =>
+                      snap[key] ? (
+                        <div key={key}>
+                          <dt>{key.replace(/([A-Z])/g, " $1").toLowerCase()}</dt>
+                          <dd>{String(snap[key])}</dd>
+                        </div>
+                      ) : null
+                    )}
+                  </dl>
+                </details>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       <div className="panel">

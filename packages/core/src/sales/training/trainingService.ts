@@ -34,6 +34,21 @@ export interface TrainingServiceDeps {
   now?: () => Date;
 }
 
+/** Links an import to the "Teach your AI" message it came from, with the owner's words around it. */
+export interface TeachContext {
+  submissionId?: string | null;
+  /** What the owner wrote alongside (e.g. "use this when they say it's too expensive"). */
+  ownerNote?: string | null;
+}
+
+function contextFields(context: TeachContext | undefined): { submissionId: string | null } {
+  return { submissionId: context?.submissionId ?? null };
+}
+
+function contextMetadata(context: TeachContext | undefined): Record<string, unknown> {
+  return context?.ownerNote ? { ownerNote: context.ownerNote.slice(0, 2000) } : {};
+}
+
 export type AddResult =
   | { ok: true; message: string; sourceId: string; itemId?: string; duplicate?: boolean }
   | { ok: false; message: string };
@@ -77,6 +92,7 @@ export class TrainingService {
       itemsProcessed: 0,
       itemsFailed: 0,
       notes: null,
+      submissionId: null,
       createdAt: timestamp,
       updatedAt: timestamp,
       ...extra,
@@ -110,6 +126,7 @@ export class TrainingService {
       attempts: 0,
       techniquesCreated: 0,
       metadata: {},
+      submissionId: null,
       createdAt: timestamp,
       updatedAt: timestamp,
       processedAt: null,
@@ -127,7 +144,8 @@ export class TrainingService {
   /** Adds whatever was pasted: an account, or a single post/reel. */
   async addInstagram(
     raw: string,
-    options: { label?: string; allowMediaDownload?: boolean; caption?: string; transcript?: string } = {}
+    options: { label?: string; allowMediaDownload?: boolean; caption?: string; transcript?: string } = {},
+    context?: TeachContext
   ): Promise<AddResult> {
     const parsed = parseInstagramInput(raw);
     if (parsed.kind === "invalid") return { ok: false, message: parsed.reason };
@@ -136,6 +154,7 @@ export class TrainingService {
       const existing = await this.deps.repos.training.findInstagramAccount(parsed.username);
       if (existing) return { ok: true, duplicate: true, sourceId: existing.id, message: `@${parsed.username} is already a training source.` };
       const source = this.newSource("instagram_account", options.label?.trim() || `@${parsed.username}`, {
+        ...contextFields(context),
         url: parsed.url,
         instagramUsername: parsed.username,
         allowMediaDownload: Boolean(options.allowMediaDownload),
@@ -174,6 +193,7 @@ export class TrainingService {
     }
 
     const source = this.newSource("instagram_post", options.label?.trim() || (parsed.username ? `@${parsed.username} ${parsed.postType}` : `Instagram ${parsed.postType}`), {
+      ...contextFields(context),
       url: parsed.url,
       instagramUsername: parsed.username,
       status: "active",
@@ -194,7 +214,8 @@ export class TrainingService {
         caption || transcript
           ? null
           : "Instagram does not let apps read another account's post from its URL. Paste the caption or a transcript, or upload the video.",
-      metadata: { pastedByOwner: Boolean(caption || transcript) },
+      metadata: { pastedByOwner: Boolean(caption || transcript), ...contextMetadata(context) },
+      ...contextFields(context),
     });
     await this.deps.repos.training.insertItemIfNew(item);
     await this.deps.repos.training.refreshSourceCounters(source.id);
@@ -237,7 +258,7 @@ export class TrainingService {
   }
 
   /** Sales advice typed in by the owner, for the Training Agent to structure. */
-  async addNote(input: { title?: string; text: string; url?: string }): Promise<AddResult> {
+  async addNote(input: { title?: string; text: string; url?: string }, context?: TeachContext): Promise<AddResult> {
     const text = input.text.trim();
     if (text.length < 20) return { ok: false, message: "Write at least a sentence or two of advice." };
     const kind: TrainingSourceKind = input.url ? "transcript" : "manual_note";
@@ -249,6 +270,7 @@ export class TrainingService {
       extractedText: kind === "manual_note" ? text : null,
       transcript: kind === "transcript" ? text : null,
       coverage: kind === "manual_note" ? "manual_text" : "transcript",
+      ...contextFields(context),
     });
     const inserted = await this.deps.repos.training.insertItemIfNew(item);
     if (!inserted) {
@@ -264,7 +286,10 @@ export class TrainingService {
    * A file uploaded through the server (small files) — stored, classified,
    * deduplicated by its bytes, and queued.
    */
-  async addUpload(input: { filename: string; mimeType: string; data: Uint8Array; title?: string; transcript?: string }): Promise<AddResult> {
+  async addUpload(
+    input: { filename: string; mimeType: string; data: Uint8Array; title?: string; transcript?: string },
+    context?: TeachContext
+  ): Promise<AddResult> {
     if (input.data.byteLength === 0) return { ok: false, message: "That file is empty." };
     if (input.data.byteLength > MAX_UPLOAD_BYTES) return { ok: false, message: "That file is over 200 MB." };
     const kind = classifyUpload(input.filename, input.mimeType);
@@ -286,7 +311,7 @@ export class TrainingService {
       };
     }
 
-    const source = this.newSource(sourceKindForUpload(kind), input.title?.trim() || input.filename, { status: "active" });
+    const source = this.newSource(sourceKindForUpload(kind), input.title?.trim() || input.filename, { status: "active", ...contextFields(context) });
     await this.deps.repos.training.createSource(source);
     let storagePath: string | null = null;
     if (needsStorage) {
@@ -302,7 +327,8 @@ export class TrainingService {
       extractedText: kind === "subtitle" ? null : text,
       transcript,
       coverage: transcript ? "transcript" : text ? "document_text" : "unknown",
-      metadata: { filename: input.filename, uploadKind: kind },
+      metadata: { filename: input.filename, uploadKind: kind, ...contextMetadata(context) },
+      ...contextFields(context),
     });
     await this.deps.repos.training.insertItemIfNew(item);
     await this.deps.repos.training.refreshSourceCounters(source.id);
@@ -320,24 +346,114 @@ export class TrainingService {
    * Its bytes are hashed by the worker when it downloads them; duplicates are
    * caught there by content hash.
    */
-  async registerStoredUpload(input: { path: string; filename: string; mimeType: string; sizeBytes: number; title?: string }): Promise<AddResult> {
-    if (!input.path.startsWith("uploads/")) return { ok: false, message: "Unexpected upload location." };
+  async registerStoredUpload(
+    input: { path: string; filename: string; mimeType: string; sizeBytes: number; title?: string },
+    context?: TeachContext
+  ): Promise<AddResult> {
+    if (!input.path.startsWith("uploads/") || input.path.includes("..")) return { ok: false, message: "Unexpected upload location." };
     const kind = classifyUpload(input.filename, input.mimeType);
     if (kind === "unsupported") return { ok: false, message: "That file type is not supported." };
-    const source = this.newSource(sourceKindForUpload(kind), input.title?.trim() || input.filename, { status: "active" });
+    const source = this.newSource(sourceKindForUpload(kind), input.title?.trim() || input.filename, { status: "active", ...contextFields(context) });
     await this.deps.repos.training.createSource(source);
     const item = this.newItem(source.id, `stored:${input.path}`, itemKindForUpload(kind), {
       title: input.title?.trim() || input.filename,
       storagePath: input.path,
       mimeType: input.mimeType,
       sizeBytes: input.sizeBytes,
-      metadata: { filename: input.filename, uploadKind: kind },
+      metadata: { filename: input.filename, uploadKind: kind, ...contextMetadata(context) },
+      ...contextFields(context),
     });
     const inserted = await this.deps.repos.training.insertItemIfNew(item);
     if (!inserted) return { ok: true, duplicate: true, sourceId: source.id, message: "That upload is already registered." };
     await this.deps.repos.training.refreshSourceCounters(source.id);
     await this.enqueueItem(item.id);
     return { ok: true, sourceId: source.id, itemId: item.id, message: `${input.filename} uploaded and queued.` };
+  }
+
+  /**
+   * A web page, article or video link. Only recorded and queued here; the
+   * worker reads it (see teach/linkFetch.ts) so the owner never waits on a
+   * slow site.
+   */
+  async addLink(
+    input: { url: string; dedupeKey: string; label: string; sourceKind: "web_page" | "video_link"; itemKind: "article" | "video_link"; fetch: "web" | "youtube" | "tiktok"; videoId?: string | null },
+    context?: TeachContext
+  ): Promise<AddResult> {
+    const existing = await this.deps.repos.training.getItemByDedupeKey(input.dedupeKey);
+    if (existing) {
+      if (existing.status === "failed") await this.enqueueItem(existing.id);
+      return {
+        ok: true,
+        duplicate: true,
+        sourceId: existing.sourceId,
+        itemId: existing.id,
+        message: existing.status === "failed" ? "That link was tried before and failed; trying it again." : "That link has already been added.",
+      };
+    }
+    const source = this.newSource(input.sourceKind, input.label, { url: input.url, status: "active", ...contextFields(context) });
+    await this.deps.repos.training.createSource(source);
+    const item = this.newItem(source.id, input.dedupeKey, input.itemKind, {
+      title: input.label,
+      permalink: input.url,
+      externalId: input.videoId ?? null,
+      metadata: { fetch: input.fetch, ...(input.videoId ? { videoId: input.videoId } : {}), ...contextMetadata(context) },
+      ...contextFields(context),
+    });
+    const inserted = await this.deps.repos.training.insertItemIfNew(item);
+    if (!inserted) return { ok: true, duplicate: true, sourceId: source.id, message: "That link has already been added." };
+    await this.deps.repos.training.refreshSourceCounters(source.id);
+    await this.enqueueItem(item.id);
+    return { ok: true, sourceId: source.id, itemId: item.id, message: "Link added and queued." };
+  }
+
+  /** A YouTube channel: its recent uploads are listed by the worker (needs YOUTUBE_API_KEY). */
+  async addYoutubeChannel(input: { url: string; handle: string | null; channelId: string | null }, context?: TeachContext): Promise<AddResult & { queued?: boolean }> {
+    const key = (input.channelId ?? input.handle ?? input.url).toLowerCase();
+    const existing = (await this.deps.repos.training.listSources({ kind: "youtube_channel" })).find(
+      (s) => (s.notes ?? "").toLowerCase() === key || s.url === input.url
+    );
+    if (existing) return { ok: true, duplicate: true, sourceId: existing.id, message: "That channel is already a training source." };
+    const source = this.newSource("youtube_channel", input.handle ? `@${input.handle} on YouTube` : "YouTube channel", {
+      url: input.url,
+      status: "pending",
+      notes: key,
+      ...contextFields(context),
+    });
+    await this.deps.repos.training.createSource(source);
+    await this.deps.queue.enqueue("discover_channel", { sourceId: source.id }, { dedupeKey: `discover:${source.id}` });
+    return { ok: true, sourceId: source.id, queued: true, message: "Channel added; its recent videos will be listed." };
+  }
+
+  /** One video found while listing a channel. Its public description is already known. */
+  async ingestChannelVideo(
+    source: TrainingSource,
+    video: { videoId: string; title: string | null; description: string | null; publishedAt: string | null },
+    ownerNote: string | null
+  ): Promise<{ created: boolean; itemId: string | null }> {
+    const dedupeKey = `yt:${video.videoId}`;
+    if (await this.deps.repos.training.getItemByDedupeKey(dedupeKey)) return { created: false, itemId: null };
+    const url = `https://www.youtube.com/watch?v=${video.videoId}`;
+    const description = (video.description ?? "").trim();
+    const readable = description.length >= 200;
+    const item = this.newItem(source.id, dedupeKey, "video_link", {
+      title: video.title ?? "YouTube video",
+      permalink: url,
+      externalId: video.videoId,
+      publishedAt: video.publishedAt,
+      metadata: { fetch: "youtube", videoId: video.videoId, fetched: true, ...(ownerNote ? { ownerNote } : {}) },
+      submissionId: source.submissionId,
+      ...(readable
+        ? { caption: description, coverage: "description_only" as const }
+        : {
+            status: "needs_input" as const,
+            error:
+              "YouTube does not let apps read what is said in a video, and this one's public description is too short to learn from. Paste the transcript (YouTube: … → Show transcript) to include it.",
+          }),
+    });
+    const inserted = await this.deps.repos.training.insertItemIfNew(item);
+    if (!inserted) return { created: false, itemId: null };
+    if (readable) await this.enqueueItem(item.id);
+    return { created: true, itemId: item.id };
   }
 
   async setEnabled(sourceId: string, enabled: boolean): Promise<void> {
@@ -439,6 +555,7 @@ export class TrainingService {
             ? "No caption. Allow media downloads on this source to transcribe it, or paste a transcript."
             : "Instagram returned no caption for this post. Paste what it says, or upload a screenshot.",
       metadata: { mediaProductType: media.mediaProductType, fromSync: true },
+      submissionId: source.submissionId,
     });
     const inserted = await this.deps.repos.training.insertItemIfNew(item);
     if (!inserted) return { created: false, itemId: null };
