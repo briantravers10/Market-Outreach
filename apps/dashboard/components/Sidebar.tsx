@@ -62,6 +62,7 @@ const ICON_FOR: Record<NavSection["icon"], IconName> = {
   inbox: "inbox",
   deals: "deals",
   spark: "spark",
+  manager: "users",
   gear: "gear",
 };
 

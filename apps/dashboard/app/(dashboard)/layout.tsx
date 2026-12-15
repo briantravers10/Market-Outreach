@@ -91,7 +91,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
             {!authConfig.enabled && " No login is configured on this deployment."}
           </div>
           <main className="content">
-            <SectionTabs />
+            <SectionTabs counts={counts} />
             {children}
           </main>
         </div>

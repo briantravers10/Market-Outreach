@@ -2,7 +2,6 @@ import Link from "next/link";
 import { CATEGORY_LABELS, TECHNIQUE_CATEGORIES, type SalesTechnique, type TechniqueCategory, type TechniqueStatus } from "@market-outreach/core";
 import { LessonCard } from "../../../../../components/sales/LessonCard";
 import { Notice } from "../../../../../components/sales/Notice";
-import { TeachNav } from "../../../../../components/sales/TeachNav";
 import { TechniqueForm } from "../../../../../components/sales/TechniqueForm";
 import { isDemoMode } from "../../../../../lib/demo";
 import { createTechniqueAction } from "../../../../../lib/salesActions";
@@ -97,7 +96,6 @@ export default async function LibraryPage({
           Everything your AI knows. Active lessons guide replies; disabled ones are kept but never used. {approvedCount} active · {disabledCount} disabled.
         </p>
       </div>
-      <TeachNav active="library" pending={pending} />
       <Notice notice={params.notice} tone={params.tone} />
 
       <form className="library-search" method="get" role="search">

@@ -9,6 +9,7 @@ import {
   type ChatReply,
 } from "../../lib/managerActions";
 import { useSpeech } from "./useSpeech";
+import { ASK_MANAGER_EVENT } from "./askManager";
 import type { VoiceSettings } from "@market-outreach/core/manager/voiceSettings";
 
 /**
@@ -128,6 +129,18 @@ export function ManagerAssistant({
   );
   const speechRef = useRef(speech);
   speechRef.current = speech;
+
+  // The "Tell the Manager" box on Home and the Manager page hands its text
+  // here, so there is one conversation whichever box the owner typed into.
+  useEffect(() => {
+    const onAsk = (event: Event) => {
+      const text = (event as CustomEvent<{ text?: string }>).detail?.text ?? "";
+      setOpen(true);
+      if (text.trim()) void submitRef.current(text, speechRef.current?.speak ?? (() => {}));
+    };
+    window.addEventListener(ASK_MANAGER_EVENT, onAsk);
+    return () => window.removeEventListener(ASK_MANAGER_EVENT, onAsk);
+  }, []);
 
   const status: Status = speech.listening
     ? "listening"

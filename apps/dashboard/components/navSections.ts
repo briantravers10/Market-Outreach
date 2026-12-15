@@ -6,17 +6,19 @@
  * lists the six sections, so there is one obvious place to look for anything.
  */
 
-export type SectionIcon = "home" | "search" | "inbox" | "deals" | "spark" | "gear";
+export type SectionIcon = "home" | "search" | "inbox" | "deals" | "spark" | "manager" | "gear";
 
 export interface SectionTab {
   href: string;
   label: string;
   /** Other paths that count as this tab (sub-pages, older addresses). */
   also?: string[];
+  /** Shows a count from NavCounts beside the label when above zero. */
+  count?: "lessonsToReview" | "draftsWaiting";
 }
 
 export interface NavSection {
-  id: "home" | "find" | "inbox" | "deals" | "teach" | "settings";
+  id: "home" | "find" | "inbox" | "deals" | "teach" | "manager" | "settings";
   label: string;
   hint: string;
   href: string;
@@ -76,11 +78,29 @@ export const NAV_SECTIONS: NavSection[] = [
     href: "/sales/training",
     icon: "spark",
     tabs: [
-      { href: "/sales/training", label: "Lessons", also: ["/sales/knowledge"] },
+      { href: "/sales/training", label: "Teach" },
+      { href: "/sales/training/review", label: "Review", count: "lessonsToReview" },
+      { href: "/sales/training/library", label: "Library", also: ["/sales/knowledge"] },
       { href: "/sales/product", label: "Product facts" },
       { href: "/sales/agent", label: "How it replies" },
       { href: "/sales/analytics", label: "Results" },
       { href: "/sales/instagram", label: "Instagram" },
+    ],
+  },
+  {
+    id: "manager",
+    label: "AI Manager",
+    hint: "Give directions, see what it did",
+    href: "/manager",
+    icon: "manager",
+    tabs: [
+      { href: "/manager", label: "Overview" },
+      { href: "/manager/instructions", label: "Instructions" },
+      { href: "/manager/activity", label: "Activity" },
+      { href: "/manager/employees", label: "Employees" },
+      { href: "/manager/reports", label: "Reports", also: ["/reports"] },
+      { href: "/manager/scheduled", label: "Scheduled" },
+      { href: "/manager/memory", label: "Memory" },
     ],
   },
   {
@@ -91,11 +111,9 @@ export const NAV_SECTIONS: NavSection[] = [
     icon: "gear",
     tabs: [
       { href: "/settings", label: "General" },
-      { href: "/manager", label: "AI Manager" },
       { href: "/team", label: "AI team" },
       { href: "/overview", label: "Numbers" },
       { href: "/analytics", label: "Analytics" },
-      { href: "/reports", label: "Reports" },
       { href: "/spend", label: "Spend" },
     ],
   },
