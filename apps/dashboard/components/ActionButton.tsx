@@ -8,14 +8,14 @@ import { isDemoMode } from "../lib/demo";
 export function ActionButton({ action, label }: { action: () => Promise<void>; label: string }) {
   if (isDemoMode) {
     return (
-      <button className="btn-ghost" type="button" disabled title="Disabled in the public read-only demo">
+      <button className="btn btn-small" type="button" disabled title="Disabled in the public read-only demo">
         {label}
       </button>
     );
   }
   return (
     <form action={action}>
-      <button className="btn-ghost" type="submit">{label}</button>
+      <button className="btn btn-small" type="submit">{label}</button>
     </form>
   );
 }

@@ -22,11 +22,11 @@ export function QualificationBadge({ status }: { status: string }) {
 
 export function ScorePill({ score }: { score: number | null }) {
   if (score === null) return <span className="muted">—</span>;
-  let color = "#94a3b8";
-  let bg = "rgba(148,163,184,0.15)";
-  if (score >= 80) { color = "#86efac"; bg = "rgba(34,197,94,0.15)"; }
-  else if (score >= 60) { color = "#7dd3fc"; bg = "rgba(56,189,248,0.15)"; }
-  else if (score <= 20) { color = "#fca5a5"; bg = "rgba(239,68,68,0.15)"; }
+  let color = "#475569";
+  let bg = "#eef2f6";
+  if (score >= 80) { color = "#15703f"; bg = "#e3f4ea"; }
+  else if (score >= 60) { color = "#1d4f91"; bg = "#e3edf9"; }
+  else if (score <= 20) { color = "#a8322a"; bg = "#fbe7e5"; }
   return (
     <span className="score-pill" style={{ color, background: bg }}>
       {score}
