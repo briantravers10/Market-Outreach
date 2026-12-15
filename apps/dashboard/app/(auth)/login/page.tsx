@@ -28,7 +28,7 @@ export default async function LoginPage({
       )}
 
       <form action={loginAction} className="auth-form">
-        <input type="hidden" name="next" value={next ?? "/overview"} />
+        <input type="hidden" name="next" value={next ?? "/home"} />
         <label className="auth-label" htmlFor="email">Email</label>
         <input
           className="auth-input"

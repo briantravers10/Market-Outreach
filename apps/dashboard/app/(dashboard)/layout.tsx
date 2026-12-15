@@ -1,4 +1,5 @@
 import { Sidebar } from "../../components/Sidebar";
+import { SectionTabs } from "../../components/SectionTabs";
 import { ManagerAssistant } from "../../components/manager/ManagerAssistant";
 import { isDemoMode } from "../../lib/demo";
 import { getIntegrationStatus, getRepos, getVoiceSettings } from "../../lib/data";
@@ -89,7 +90,10 @@ export default async function DashboardLayout({ children }: { children: React.Re
             )}
             {!authConfig.enabled && " No login is configured on this deployment."}
           </div>
-          <main className="content">{children}</main>
+          <main className="content">
+            <SectionTabs />
+            {children}
+          </main>
         </div>
       </div>
       {/* Available on every dashboard page — the Manager is the primary interface,
