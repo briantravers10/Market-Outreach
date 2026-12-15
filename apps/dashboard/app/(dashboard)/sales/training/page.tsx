@@ -3,7 +3,6 @@ import type { TeachSubmission, TrainingItem } from "@market-outreach/core";
 import { Notice } from "../../../../components/sales/Notice";
 import { StatusBadge } from "../../../../components/sales/StatusBadge";
 import { TeachComposer } from "../../../../components/sales/TeachComposer";
-import { TeachNav } from "../../../../components/sales/TeachNav";
 import { isDemoMode } from "../../../../lib/demo";
 import { retrySubmissionAction, runWorkerNowAction, supplyItemTextAction } from "../../../../lib/salesActions";
 import { getSalesContext, relativeTime } from "../../../../lib/salesData";
@@ -91,7 +90,6 @@ export default async function TeachPage({ searchParams }: { searchParams: Promis
         <h1>Teach your AI</h1>
         <p>Send anything that shows how you sell. It is turned into lessons you review — nothing is used in a reply until you approve it.</p>
       </div>
-      <TeachNav active="teach" pending={pending} />
       <Notice notice={notice} tone={tone} />
 
       <TeachComposer

@@ -3,6 +3,7 @@ import { listMailboxes } from "@market-outreach/core";
 import { getIntegrationStatus, getRepos } from "../../../lib/data";
 import { getSalesContext } from "../../../lib/salesData";
 import { getCurrentUser } from "../../../lib/authActions";
+import { AskManagerBox } from "../../../components/manager/AskManagerBox";
 
 export const dynamic = "force-dynamic";
 
@@ -117,6 +118,8 @@ export default async function HomePage() {
         <p>Here is what needs you today. Everything else is in the menu on the left.</p>
       </div>
 
+      <AskManagerBox />
+
       <section className="panel home-todos">
         <h2>Needs you</h2>
         {todos.length === 0 ? (
@@ -169,9 +172,9 @@ export default async function HomePage() {
             <strong>Teach your AI</strong>
             <span>Paste a sales video, a script or a tip. It learns how you sell.</span>
           </Link>
-          <Link className="home-action" href="/manager">
-            <strong>Ask the Manager</strong>
-            <span>Tell it what you want in plain words, or tap the round button bottom right.</span>
+          <Link className="home-action" href="/sales/inbox">
+            <strong>Check your inbox</strong>
+            <span>Replies from businesses, and emails the AI wrote that are waiting for your OK.</span>
           </Link>
         </div>
       </section>

@@ -1,5 +1,3 @@
-import Link from "next/link";
-import { ManagerTabs } from "../../../components/manager/ManagerTabs";
 
 /**
  * Chrome for the Manager area. The tab strip is a client component only because
@@ -13,10 +11,10 @@ export default function ManagerLayout({ children }: { children: React.ReactNode 
         <h1>Manager</h1>
         <p>
           Your AI Manager coordinates the team, records your instructions, and keeps the company&apos;s
-          history. Talk to it any time using the button in the bottom-right.
+          history. Type what you want in the box below; the chat also opens from the round button in the
+          bottom-right.
         </p>
       </div>
-      <ManagerTabs />
       {children}
     </div>
   );

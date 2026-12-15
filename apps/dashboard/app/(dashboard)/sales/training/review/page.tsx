@@ -2,7 +2,6 @@ import Link from "next/link";
 import type { SalesTechnique } from "@market-outreach/core";
 import { LessonCard } from "../../../../../components/sales/LessonCard";
 import { Notice } from "../../../../../components/sales/Notice";
-import { TeachNav } from "../../../../../components/sales/TeachNav";
 import { isDemoMode } from "../../../../../lib/demo";
 import { approveAllLessonsAction } from "../../../../../lib/salesActions";
 import { getSalesContext } from "../../../../../lib/salesData";
@@ -53,7 +52,6 @@ export default async function ReviewPage({
         <h1>Review</h1>
         <p>Lessons your AI has learned and wants to use. Approve what sounds like you; tell it what to change if it nearly does.</p>
       </div>
-      <TeachNav active="review" pending={allPending} />
       <Notice notice={params.notice} tone={params.tone} />
 
       {lessons.length > 0 && (

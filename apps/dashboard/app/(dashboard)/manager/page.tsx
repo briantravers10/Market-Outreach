@@ -3,6 +3,7 @@ import { summarizeAllAgents, computeMetrics, today, yesterday } from "@market-ou
 import { getRepos } from "../../../lib/data";
 import { getBrainDescription } from "../../../lib/managerData";
 import { KpiTile } from "../../../components/KpiTile";
+import { AskManagerBox } from "../../../components/manager/AskManagerBox";
 
 export const dynamic = "force-dynamic";
 
@@ -28,6 +29,7 @@ export default async function ManagerOverviewPage() {
 
   return (
     <div>
+      <AskManagerBox />
       <div className="kpi-grid">
         <KpiTile label="Employees working" value={`${working.length}/${summaries.filter((s) => !s.disabled).length}`} />
         <KpiTile label="Discovered today" value={todayMetrics.businessesDiscovered} />
