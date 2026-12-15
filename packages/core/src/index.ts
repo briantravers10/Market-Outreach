@@ -329,3 +329,4 @@ export type {
 export { COMMS_TOOLS } from "./manager/commsTools";
 export { composeMessage, composeFallback } from "./comms/composer";
 export type { MessageComposer, ComposeRequest, ComposedMessage } from "./comms/composer";
+export * from "./sales";

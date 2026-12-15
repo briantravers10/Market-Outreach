@@ -20,6 +20,7 @@
 
 import type { DetectedLink } from "./enrichment/linkClassifier";
 import type { CommunicationsRepository } from "./comms/types";
+import type { SalesRepositories } from "./sales/types";
 import type { CostRepository, SettingsRepository } from "./spend/types";
 import type { HoldReason } from "./scoring/readiness";
 import type { DirectoryIndexRepository } from "./enrichment/directoryIndex";
@@ -754,4 +755,6 @@ export interface Repositories {
   reports: ReportsRepository;
   scheduledTasks: ScheduledTasksRepository;
   communications: CommunicationsRepository;
+  /** Trellis Sales AI: training, knowledge base, drafts, feedback. See sales/types.ts. */
+  sales: SalesRepositories;
 }

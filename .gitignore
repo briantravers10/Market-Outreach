@@ -27,3 +27,8 @@ __pycache__/
 /home/
 *.db-wal
 *.db-shm
+
+# Sales AI uploads (local dev and test runs)
+data/uploads/
+data/test-uploads/
+data/test-sales.db*

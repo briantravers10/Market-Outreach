@@ -33,7 +33,13 @@
     "test-queues": "npx tsx scripts/test-queues.ts",
     "test-directory-index": "npx tsx scripts/test-directory-index.ts",
     "test-verification": "npx tsx scripts/test-verification.ts",
-    "test-voice": "npx tsx scripts/test-voice.ts"
+    "test-voice": "npx tsx scripts/test-voice.ts",
+    "test-sales-training": "npx tsx scripts/test-sales-training.ts",
+    "test-sales-instagram": "npx tsx scripts/test-sales-instagram.ts",
+    "test-sales-agent": "npx tsx scripts/test-sales-agent.ts",
+    "test-sales-comms": "tsx scripts/test-sales-comms.ts",
+    "test-sales-feedback": "tsx scripts/test-sales-feedback.ts",
+    "test-sales-teach": "tsx scripts/test-sales-teach.ts"
   },
   "devDependencies": {
     "typescript": "^5.6.3",

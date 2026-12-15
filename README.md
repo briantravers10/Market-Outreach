@@ -728,6 +728,17 @@ node scripts/encode-demo-db.mjs                             # regenerate demoDbD
 
 then commit both files.
 
+## Trellis Sales AI
+
+Two agents under **Sales AI** in the sidebar:
+- A **Sales Training Agent** that learns techniques from Instagram, uploads, documents and
+  notes, for you to review.
+- An **AI Sales Response Agent** that drafts replies to leads' emails and texts from your
+  approved techniques and Trellis product facts. Nothing is sent without your approval.
+
+Setup, environment variables, costs, test results and limitations are in
+[docs/sales-ai/README.md](docs/sales-ai/README.md).
+
 ## Known dev-dependency advisory
 
 `npm audit` flags transitive `postcss`/`sharp` advisories inherited from Next.js 15 (fixed
