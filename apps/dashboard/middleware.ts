@@ -51,7 +51,7 @@ export async function middleware(request: NextRequest) {
   const session = await verifySessionToken(request.cookies.get(SESSION_COOKIE)?.value, config.sessionSecret);
 
   if (session && isPublicPath(pathname)) {
-    return NextResponse.redirect(new URL("/overview", request.url));
+    return NextResponse.redirect(new URL("/home", request.url));
   }
   if (session || isPublicPath(pathname)) {
     return NextResponse.next();

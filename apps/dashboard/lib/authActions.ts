@@ -92,7 +92,7 @@ export async function getCurrentUser(): Promise<{ id: string; email: string } | 
 /** Only redirects to same-origin paths — never to an absolute URL. */
 function safeNext(next: unknown): string {
   const value = typeof next === "string" ? next : "";
-  if (!value.startsWith("/") || value.startsWith("//")) return "/overview";
+  if (!value.startsWith("/") || value.startsWith("//")) return "/home";
   return value;
 }
 

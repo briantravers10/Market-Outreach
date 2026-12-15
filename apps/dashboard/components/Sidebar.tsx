@@ -3,12 +3,16 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useId, useState } from "react";
+import { NAV_SECTIONS, tabFor, type NavSection } from "./navSections";
 
 /**
  * Line icons, drawn inline so the nav needs no icon library or asset request.
  * Each is a 20x20 path set that inherits currentColor.
  */
 const ICONS = {
+  home: "M3.5 9 10 3.5 16.5 9v7.5h-4.5v-5h-4v5H3.5V9Z",
+  search: "M9 15a6 6 0 1 0 0-12 6 6 0 0 0 0 12ZM17 17l-3.75-3.75",
+  deals: "M3.5 6.5h13v10h-13zM7.5 6.5V4.5h5v2M3.5 11h13",
   chat: "M4 5h12v8H8l-4 3V5Z",
   grid: "M3.5 3.5h5v5h-5zM11.5 3.5h5v5h-5zM3.5 11.5h5v5h-5zM11.5 11.5h5v5h-5z",
   users: "M7.5 9a2.75 2.75 0 1 0 0-5.5 2.75 2.75 0 0 0 0 5.5ZM2.5 16.5c0-2.8 2.2-4.5 5-4.5s5 1.7 5 4.5M13.5 4a2.5 2.5 0 0 1 0 5M14.5 12.2c1.8.4 3 1.9 3 4.3",
@@ -38,135 +42,57 @@ function NavIcon({ name }: { name: IconName }) {
   );
 }
 
-/**
- * Destinations whose tag depends on what is actually configured.
- *
- * These used to be the literal strings "Dry run" and "Off" under a heading
- * reading "Not live". The CRM had been switched live weeks earlier and the
- * navigation still called it a preview, so a bulk push that writes to a real
- * Pipedrive account looked like a rehearsal.
- */
+
+/** Kept for the layout's call; the tags now live on Home and in Settings. */
 export interface IntegrationTags {
   crm: { live: boolean; tag: string; explanation: string };
   outreachTag: string;
   outreachLive: boolean;
 }
 
-/** Things waiting for the owner, shown as a count beside the page they live on. */
+/** Things waiting for the owner, shown as a count beside the section they live in. */
 export interface NavCounts {
   lessonsToReview: number;
   draftsWaiting: number;
 }
 
-interface NavLink {
-  href: string;
-  label: string;
-  icon: IconName;
-  badge?: number;
-  badgeLabel?: string;
-  tag?: { text: string; live: boolean; title?: string };
-}
+const ICON_FOR: Record<NavSection["icon"], IconName> = {
+  home: "home",
+  search: "search",
+  inbox: "inbox",
+  deals: "deals",
+  spark: "spark",
+  gear: "gear",
+};
 
 /**
  * A column on a laptop, a header with a menu button on a phone.
  *
- * Grouped by what the owner is doing — running the business, working leads,
- * selling, connecting tools, checking the numbers — so a page is found by
- * reading one heading, not by scanning a flat list of fifteen.
+ * Six destinations and nothing else. Each section's own pages appear as tabs
+ * at the top of the page, so the menu never has to explain the whole app.
  */
 export function Sidebar({
   userEmail,
-  integrations,
   counts,
 }: {
   userEmail: string | null;
-  integrations: IntegrationTags;
+  integrations?: IntegrationTags;
   counts: NavCounts;
 }) {
-  const pathname = usePathname();
+  const pathname = usePathname() ?? "";
   const [open, setOpen] = useState(false);
   const navId = useId();
-  const isActive = (href: string) => pathname === href || pathname?.startsWith(`${href}/`);
+  const current = tabFor(pathname)?.section.id;
 
-  const groups: Array<{ heading: string; links: NavLink[] }> = [
-    {
-      heading: "Workspace",
-      links: [
-        { href: "/manager", label: "Manager", icon: "chat" },
-        { href: "/overview", label: "Overview", icon: "grid" },
-        { href: "/team", label: "Team", icon: "users" },
-      ],
-    },
-    {
-      heading: "Leads",
-      links: [
-        { href: "/campaigns", label: "Campaigns", icon: "flag" },
-        { href: "/leads", label: "Leads", icon: "list" },
-        { href: "/pipeline", label: "Pipeline", icon: "columns" },
-        { href: "/import", label: "Import", icon: "upload" },
-      ],
-    },
-    {
-      heading: "Sales AI",
-      links: [
-        {
-          href: "/sales/training",
-          label: "Teach Your AI",
-          icon: "spark",
-          badge: counts.lessonsToReview,
-          badgeLabel: "lessons waiting for review",
-        },
-        { href: "/sales/agent", label: "AI Sales Agent", icon: "bot" },
-        {
-          href: "/sales/inbox",
-          label: "Inbox & Drafts",
-          icon: "inbox",
-          badge: counts.draftsWaiting,
-          badgeLabel: "drafts waiting for you",
-        },
-        { href: "/sales/analytics", label: "Performance", icon: "trend" },
-        { href: "/sales/product", label: "Product Knowledge", icon: "box" },
-      ],
-    },
-    {
-      heading: "Connections",
-      links: [
-        {
-          href: "/crm",
-          label: "CRM",
-          icon: "link",
-          tag: { text: integrations.crm.tag, live: integrations.crm.live, title: integrations.crm.explanation },
-        },
-        {
-          href: "/outreach",
-          label: "Outreach",
-          icon: "send",
-          tag: { text: integrations.outreachTag, live: integrations.outreachLive },
-        },
-      ],
-    },
-    {
-      heading: "Insights & settings",
-      links: [
-        { href: "/analytics", label: "Analytics", icon: "chart" },
-        { href: "/spend", label: "Spend", icon: "coin" },
-        { href: "/settings", label: "Settings", icon: "gear" },
-      ],
-    },
-  ];
+  const badges: Partial<Record<NavSection["id"], { count: number; label: string }>> = {
+    inbox: { count: counts.draftsWaiting, label: "drafts waiting for you" },
+    teach: { count: counts.lessonsToReview, label: "lessons waiting for review" },
+  };
 
-  /**
-   * Close after navigating.
-   *
-   * A menu that stays open over the page you just asked for is worse than no
-   * menu. Keyed on the path so it also closes when a link is followed by any
-   * other means — the browser's back button, a redirect after a form post.
-   */
   useEffect(() => {
     setOpen(false);
   }, [pathname]);
 
-  // Escape closes it, which is what every other overlay on the web does.
   useEffect(() => {
     if (!open) return;
     const onKey = (event: KeyboardEvent) => {
@@ -176,16 +102,13 @@ export function Sidebar({
     return () => window.removeEventListener("keydown", onKey);
   }, [open]);
 
-  // Tapping the current page changes no path, so the effect above would not
-  // fire and the menu would sit there open. Closing on click covers both.
   const close = () => setOpen(false);
-
   const userName = userEmail ? userEmail.split("@")[0] : null;
 
   return (
     <nav className="sidebar" data-open={open ? "true" : "false"} aria-label="Main">
       <div className="sidebar-brand">
-        <Link href="/overview" className="sidebar-brand-link" onClick={close}>
+        <Link href="/home" className="sidebar-brand-link" onClick={close}>
           <span className="sidebar-logo" aria-hidden="true">MO</span>
           <span className="sidebar-brand-text">
             <span className="sidebar-brand-name">Market Outreach</span>
@@ -210,37 +133,31 @@ export function Sidebar({
       </div>
 
       <div className="sidebar-panel" id={navId}>
-        <div className="sidebar-groups">
-          {groups.map((group) => (
-            <div className="sidebar-section" key={group.heading}>
-              <div className="sidebar-heading">{group.heading}</div>
-              {group.links.map((link) => {
-                const active = isActive(link.href);
-                const muted = link.tag && !link.tag.live;
-                return (
-                  <Link
-                    key={link.href}
-                    href={link.href}
-                    onClick={close}
-                    title={link.tag?.title}
-                    aria-current={active ? "page" : undefined}
-                    className={`sidebar-link ${muted ? "sidebar-link-muted" : ""} ${active ? "active" : ""}`}
-                  >
-                    <NavIcon name={link.icon} />
-                    <span className="sidebar-label">{link.label}</span>
-                    {link.badge ? (
-                      <span className="sidebar-badge" aria-label={`${link.badge} ${link.badgeLabel ?? ""}`.trim()}>
-                        {link.badge > 99 ? "99+" : link.badge}
-                      </span>
-                    ) : null}
-                    {link.tag && (
-                      <span className={`sidebar-tag ${link.tag.live ? "sidebar-tag-live" : ""}`}>{link.tag.text}</span>
-                    )}
-                  </Link>
-                );
-              })}
-            </div>
-          ))}
+        <div className="sidebar-groups sidebar-simple">
+          {NAV_SECTIONS.map((section) => {
+            const active = current === section.id;
+            const badge = badges[section.id];
+            return (
+              <Link
+                key={section.id}
+                href={section.href}
+                onClick={close}
+                aria-current={active ? "page" : undefined}
+                className={`sidebar-link sidebar-link-big ${active ? "active" : ""}`}
+              >
+                <NavIcon name={ICON_FOR[section.icon]} />
+                <span className="sidebar-label-stack">
+                  <span className="sidebar-label">{section.label}</span>
+                  <span className="sidebar-hint">{section.hint}</span>
+                </span>
+                {badge && badge.count > 0 ? (
+                  <span className="sidebar-badge" aria-label={`${badge.count} ${badge.label}`}>
+                    {badge.count > 99 ? "99+" : badge.count}
+                  </span>
+                ) : null}
+              </Link>
+            );
+          })}
         </div>
 
         {userEmail && (
