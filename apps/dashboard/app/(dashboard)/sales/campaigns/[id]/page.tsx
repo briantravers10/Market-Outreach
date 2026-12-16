@@ -180,12 +180,12 @@ export default async function CampaignPage({
                 <tbody>
                   {results.variants.map((v) => (
                     <tr key={v.key} className={results.leaderKey === v.key ? "row-highlight" : undefined}>
-                      <td>
+                      <td className="campaign-version-cell">
                         <strong>
                           {v.key}. {v.name}
                         </strong>
                         {results.leaderKey === v.key ? <span className="badge badge-complete" style={{ marginLeft: 6 }}>{results.confident ? "winner" : "ahead"}</span> : null}
-                        <div className="muted" style={{ fontSize: 12, maxWidth: 360 }}>
+                        <div className="muted campaign-approach">
                           {v.approach}
                         </div>
                       </td>

@@ -2455,6 +2455,10 @@ input[type="range"] { padding: 0; border: none; background: transparent; accent-
 .campaign-email-body { padding: 0 12px 12px; display: grid; gap: 10px; }
 .campaign-email-body textarea { width: 100%; font-family: inherit; }
 .campaign-email-text { white-space: pre-wrap; font-family: inherit; font-size: 14px; margin: 0; }
+.campaign-version-cell { min-width: 200px; }
+.campaign-approach { font-size: 12px; max-width: 360px; }
 @media (max-width: 640px) {
   .campaign-variant-input { grid-template-columns: 1fr; }
+  .campaign-version-cell { min-width: 150px; }
+  .campaign-approach { display: none; }
 }

@@ -161,6 +161,7 @@ async function main() {
   };
 
   const ctx = await createSalesContext({ repos, env: ENV, gateway, fileStore: null, http, now, campaignCrm: crm });
+  await ctx.product.create({ section: "features", title: "Bookings", body: "Trellis takes bookings for you online, day and night." }, "owner");
   const work = () => runSalesWorker(ctx, { workerId: "test", timeBudgetMs: 20_000, limit: 100 });
 
   section("Picking leads and splitting them");
@@ -248,7 +249,7 @@ async function main() {
   check("a paused campaign sends nothing", sent.length === 2);
   await ctx.campaigns.setStatus(campaign.id, "sending", "owner");
   const c = (await repos.sales.campaigns.get(campaign.id))!;
-  await repos.sales.campaigns.update({ ...c, settings: { ...c.settings, dailyLimit: 3 } });
+  await repos.sales.campaigns.update({ ...c, settings: { ...c.settings, dailyLimit: 1 } });
   await ctx.campaigns.sendDue();
   check("resumed, it sends again", sent.length === 3);
   clock = new Date(clock.getTime() + 3 * 60 * 60_000);
