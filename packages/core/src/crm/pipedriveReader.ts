@@ -202,6 +202,12 @@ export class PipedriveReader {
     };
   }
 
+  /** One deal's status ("open", "won", "lost", "deleted"), or null when it cannot be found. */
+  async getDealStatus(id: number): Promise<string | null> {
+    const items = await this.get<Record<string, unknown>>(`/deals/${id}`);
+    return str(items[0]?.status);
+  }
+
   async listDeals(filter: { personId?: number; organizationId?: number; limit?: number } = {}): Promise<PipedriveDeal[]> {
     const path = filter.personId
       ? `/persons/${filter.personId}/deals`

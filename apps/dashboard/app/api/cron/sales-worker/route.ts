@@ -34,6 +34,14 @@ export async function GET(request: NextRequest) {
     const ctx = await getSalesContext();
     // Every tick checks connected mailboxes; one live poll per mailbox at a time.
     await queueMailboxPolls(ctx.repos, ctx.queue);
+    // Campaign email: one send check per tick (the service spaces sends out),
+    // follow-ups and CRM updates once an hour.
+    const at = new Date();
+    const slot = at.toISOString().slice(0, 16);
+    const hour = at.toISOString().slice(0, 13);
+    await ctx.queue.enqueue("send_campaign_emails", {}, { dedupeKey: `campaign-send:${slot}`, maxAttempts: 1, priority: 1 });
+    await ctx.queue.enqueue("campaign_follow_ups", {}, { dedupeKey: `campaign-follow-ups:${hour}`, maxAttempts: 2 });
+    await ctx.queue.enqueue("campaign_crm_sync", {}, { dedupeKey: `campaign-crm:${hour}`, maxAttempts: 2 });
     const summary = await runSalesWorker(ctx, { workerId: `cron-${randomUUID().slice(0, 8)}`, timeBudgetMs: 50_000 });
     return NextResponse.json({ ok: true, ...summary, details: summary.details.slice(0, 50) });
   } catch (error) {

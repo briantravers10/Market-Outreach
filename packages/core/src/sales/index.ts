@@ -33,3 +33,4 @@ export * from "./teach/linkFetch";
 export * from "./teach/teachService";
 export * from "./teach/lessonReview";
 export * from "./teach/editLearning";
+export * from "./outreach/campaigns";

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { AgentId, Lead, Repositories } from "../types";
 // Type-only in the other direction, so this pair is not a runtime cycle.
 import { COMMS_TOOLS } from "./commsTools";
+import { DEFAULT_VARIANTS } from "../sales/outreach/campaigns";
 import { getAgentConfigs, getTerritories } from "../config";
 import { summarizeAgent, summarizeAllAgents } from "../agents/agentRegistry";
 import type { ProspectingManager } from "../prospectingManager";
@@ -48,6 +49,8 @@ export interface ToolContext {
   pipedrive?: import("../crm/pipedriveReader").PipedriveReader | null;
   /** Writes message bodies when a language model is available. */
   composer?: import("../comms/composer").MessageComposer | null;
+  /** Email campaigns, built on demand. Absent: the Manager says campaigns are unavailable here. */
+  campaigns?: (() => Promise<import("../sales/outreach/campaigns").CampaignService>) | null;
 }
 
 export interface ToolResult {
@@ -725,6 +728,45 @@ const startWork: ManagerTool = {
   },
 };
 
+
+const startEmailCampaign: ManagerTool = {
+  name: "start_email_campaign",
+  description:
+    "Write first-contact emails to the best leads, in 2-3 versions to compare, for the owner to approve. Does NOT send: every email waits for approval in Inbox, Campaigns. Use for 'email my top 50 leads', 'run an email campaign to salons in Miami', 'send 30 emails to the best barbers'.",
+  // Writing 50 emails spends AI budget, so the owner confirms first.
+  risk: "medium",
+  parameters: {
+    type: "object",
+    properties: {
+      count: { type: "number", description: "How many leads to email (1-200). Default 50." },
+      city: { type: "string", description: "Only leads in this city. Optional." },
+      industry: { type: "string", description: "Only this kind of business (an industry id such as hair_salon). Optional." },
+      versions: { type: "number", description: "How many versions to compare (1-3). Default 3." },
+    },
+    required: [],
+  },
+  describe: (p) => {
+    const n = Number(p.count) || 50;
+    const where = [str(p.industry), str(p.city)].filter(Boolean).join(" in ");
+    return `Write ${n} campaign emails to ${where || "your top leads"} for you to approve`;
+  },
+  async run(params, ctx) {
+    if (!ctx.campaigns) return { speech: "Email campaigns aren't available here." };
+    const campaigns = await ctx.campaigns();
+    const versions = Math.min(3, Math.max(1, Math.round(Number(params.versions) || 3)));
+    const result = await campaigns.create({
+      audience: {
+        size: Math.round(Number(params.count) || 50),
+        city: str(params.city).trim() || null,
+        industry: str(params.industry).trim() || null,
+      },
+      variants: DEFAULT_VARIANTS.slice(0, versions).map((v) => ({ name: v.name, approach: v.approach })),
+      createdBy: "owner",
+    });
+    return { speech: result.message, data: result.campaign ? { campaignId: result.campaign.id } : undefined };
+  },
+};
+
 const controlCampaign: ManagerTool = {
   name: "control_campaign",
   description:
@@ -902,6 +944,7 @@ const talkToAgent: ManagerTool = {
 // ---------------------------------------------------------------------------
 
 export const MANAGER_TOOLS: ManagerTool[] = [
+  startEmailCampaign,
   getTeamStatus,
   getAgentDetail,
   getBriefing,

@@ -333,7 +333,11 @@ export type SalesJobKind =
   | "generate_draft"
   | "propose_techniques"
   | "learn_from_edit"
-  | "discover_channel";
+  | "discover_channel"
+  | "draft_campaign_email"
+  | "send_campaign_emails"
+  | "campaign_follow_ups"
+  | "campaign_crm_sync";
 
 export type SalesJobStatus = "queued" | "running" | "succeeded" | "failed" | "dead" | "cancelled";
 
@@ -433,6 +437,12 @@ export interface DraftContext {
   searchQuery?: string;
   retrievalMode?: string;
   productKnowledgeEmpty?: boolean;
+  /** Set on email-campaign drafts: these must go from a connected mailbox, never the fallback provider. */
+  campaignId?: string;
+  variantKey?: string;
+  campaignStep?: "first" | "follow_up";
+  /** A follow-up replies in the thread of this earlier outbound message. */
+  replyToCommunicationId?: string | null;
 }
 
 export type OutcomeKind =
@@ -472,7 +482,7 @@ export interface OptOut {
   createdAt: string;
 }
 
-export type ProposalKind = "new_technique" | "technique_update" | "product_update";
+export type ProposalKind = "new_technique" | "technique_update" | "product_update" | "campaign_round";
 
 export interface SalesProposal {
   id: string;
@@ -621,8 +631,9 @@ export interface DraftRepository {
   create(draft: SalesDraft): Promise<SalesDraft>;
   update(draft: SalesDraft): Promise<SalesDraft>;
   get(id: string): Promise<SalesDraft | null>;
-  list(filter?: { status?: DraftStatus | DraftStatus[]; leadId?: string; inboundCommunicationId?: string; limit?: number }): Promise<SalesDraft[]>;
-  count(filter?: { status?: DraftStatus | DraftStatus[]; since?: string }): Promise<number>;
+  /** `campaign`: "exclude" leaves out email-campaign drafts (they have their own page); "only" lists just those. */
+  list(filter?: { status?: DraftStatus | DraftStatus[]; leadId?: string; inboundCommunicationId?: string; limit?: number; campaign?: "exclude" | "only" }): Promise<SalesDraft[]>;
+  count(filter?: { status?: DraftStatus | DraftStatus[]; since?: string; campaign?: "exclude" | "only" }): Promise<number>;
 }
 
 export interface OutcomeRepository {
@@ -711,4 +722,109 @@ export interface SalesRepositories {
   activity: SalesActivityRepository;
   leads: SalesLeadLookup;
   submissions: TeachSubmissionRepository;
+  campaigns: CampaignRepository;
+}
+
+// ---------------------------------------------------------------------------
+// Email campaigns: first contact to many leads, in versions that are compared
+// ---------------------------------------------------------------------------
+
+export type EmailCampaignStatus = "drafting" | "ready" | "sending" | "paused" | "finished" | "cancelled";
+
+/** One way of writing the first email. Every lead in a campaign gets exactly one. */
+export interface CampaignVariant {
+  /** "A", "B", "C". Stable for the life of the campaign. */
+  key: string;
+  name: string;
+  /** How the email should approach them, in the owner's words. Guides the writer; never pasted in. */
+  approach: string;
+}
+
+export interface CampaignAudience {
+  city: string | null;
+  industry: string | null;
+  minScore: number | null;
+  /** How many leads to write to. */
+  size: number;
+}
+
+export interface CampaignSettings {
+  /** Most emails sent per day across every campaign that uses these settings. */
+  dailyLimit: number;
+  /** Sending hours in the recipients' time zone, start inclusive, end exclusive. */
+  startHour: number;
+  endHour: number;
+  weekdaysOnly: boolean;
+  timeZone: string;
+  /** Days without a reply before a follow-up is drafted. Null: no follow-ups. */
+  followUpDays: number | null;
+}
+
+export interface CampaignReport {
+  writtenAt: string;
+  summary: string;
+  /** Plain-language verdict, e.g. "B is ahead but there is not enough data yet". */
+  verdict: string;
+  model: string | null;
+}
+
+export interface OutreachCampaign {
+  id: string;
+  name: string;
+  status: EmailCampaignStatus;
+  audience: CampaignAudience;
+  variants: CampaignVariant[];
+  settings: CampaignSettings;
+  /** 1 for a fresh campaign; a next round built from a report is previous + 1. */
+  round: number;
+  previousCampaignId: string | null;
+  createdBy: string;
+  /** Why it stopped early, or what is blocking it (no leads with email, no mailbox). */
+  note: string | null;
+  report: CampaignReport | null;
+  createdAt: string;
+  updatedAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+}
+
+export type CampaignStep = "first" | "follow_up";
+
+/** Links a draft to its campaign, version and lead, and tracks it through approval and sending. */
+export interface CampaignMessage {
+  draftId: string;
+  campaignId: string;
+  variantKey: string;
+  leadId: string;
+  step: CampaignStep;
+  /** For a follow-up: the draft it follows. */
+  followUpOf: string | null;
+  /** When the owner approved it for sending. Null: still waiting for them. */
+  approvedAt: string | null;
+  approvedBy: string | null;
+  /** Fingerprint of the words the owner approved; the sender refuses if they changed. */
+  approvedHash: string | null;
+  sentAt: string | null;
+  /** Why it could not be sent, if it could not. */
+  error: string | null;
+  createdAt: string;
+}
+
+export interface CampaignRepository {
+  create(campaign: OutreachCampaign): Promise<OutreachCampaign>;
+  update(campaign: OutreachCampaign): Promise<OutreachCampaign>;
+  get(id: string): Promise<OutreachCampaign | null>;
+  list(filter?: { status?: EmailCampaignStatus | EmailCampaignStatus[]; limit?: number }): Promise<OutreachCampaign[]>;
+  addMessage(message: CampaignMessage): Promise<CampaignMessage>;
+  updateMessage(message: CampaignMessage): Promise<CampaignMessage>;
+  getMessage(draftId: string): Promise<CampaignMessage | null>;
+  listMessages(campaignId: string): Promise<CampaignMessage[]>;
+  /** Every campaign message for a lead, newest first. */
+  messagesForLead(leadId: string): Promise<CampaignMessage[]>;
+  /** Approved and not yet sent, oldest approval first. */
+  listQueued(limit: number): Promise<CampaignMessage[]>;
+  /** Sent since an instant, across all campaigns: the daily limit. */
+  countSentSince(since: string): Promise<number>;
+  /** Sent first-contact messages older than `before` that have no follow-up yet. */
+  listAwaitingFollowUp(before: string, limit: number): Promise<CampaignMessage[]>;
 }

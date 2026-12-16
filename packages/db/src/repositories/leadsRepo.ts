@@ -214,6 +214,7 @@ function buildWhere(filter: LeadFilter): { where: string; params: Record<string,
   if (filter.state) { clauses.push("state = @state"); params.state = filter.state; }
   if (filter.zip) { clauses.push("zip = @zip"); params.zip = filter.zip; }
   if (filter.industry) { clauses.push("industry = @industry"); params.industry = filter.industry; }
+  if (filter.hasEmail) clauses.push("email IS NOT NULL AND email <> ''");
   if (filter.minScore !== undefined) { clauses.push("prospect_score >= @minScore"); params.minScore = filter.minScore; }
   if (filter.maxScore !== undefined) { clauses.push("prospect_score <= @maxScore"); params.maxScore = filter.maxScore; }
   if (filter.websiteStatus) { clauses.push("website_status = @websiteStatus"); params.websiteStatus = filter.websiteStatus; }

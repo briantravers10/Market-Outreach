@@ -33,8 +33,8 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
   const sales = ctx.repos.sales;
   const weekAgo = new Date(Date.now() - 7 * 86_400_000).toISOString();
   const [waitingAll, decided, mailboxes, sentWeek, ai] = await Promise.all([
-    sales.drafts.list({ status: WAITING, limit: 100 }),
-    sales.drafts.list({ status: ["sent", "rejected"], limit: 15 }),
+    sales.drafts.list({ status: WAITING, limit: 100, campaign: "exclude" }),
+    sales.drafts.list({ status: ["sent", "rejected"], limit: 15, campaign: "exclude" }),
     listMailboxes(ctx.repos),
     sales.drafts.count({ status: "sent", since: weekAgo }),
     ctx.gateway.status(),
