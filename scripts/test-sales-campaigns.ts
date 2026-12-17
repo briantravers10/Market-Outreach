@@ -211,6 +211,14 @@ async function main() {
   const outlook = await connectMailbox({ repos, box: ctx.box, env: ENV, http, now, queue: ctx.queue }, "outlook", "CODE", "https://app.test/cb");
   check("Outlook connects", outlook.provider === "outlook" && outlook.status === "connected");
 
+  section("A test copy to yourself");
+  const testDraft = (await repos.sales.campaigns.listQueued(1))[0];
+  const test = await ctx.approvals.sendTestToSelf(testDraft.draftId, { by: "owner" });
+  check("the test goes to your own address only", test.ok && sent.length === 1 && sent[0].to === "brian@travers.test", test.message);
+  check("marked as a test, naming who it is for", sent[0].subject.startsWith("[Test] ") && sent[0].body.includes("It was sent only to you"));
+  check("the business is not emailed and nothing is marked sent", !(await repos.sales.campaigns.getMessage(testDraft.draftId))?.sentAt && (await repos.sales.drafts.get(testDraft.draftId))?.status === "pending");
+  sent.length = 0;
+
   section("Sending: paced through the day");
   const r1 = await ctx.campaigns.sendDue();
   check("one email goes out", sent.length === 1, r1);

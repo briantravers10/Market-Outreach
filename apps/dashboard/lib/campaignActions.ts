@@ -119,6 +119,20 @@ export async function editCampaignEmailAction(form: FormData): Promise<void> {
   done(back, result.ok, result.ok ? "Saved. Approve it when you're happy." : result.message);
 }
 
+/** Sends one campaign email to the owner's own mailbox, so they see how it arrives. */
+export async function sendCampaignTestAction(form: FormData): Promise<void> {
+  const back = campaignPath(str(form, "campaignId"));
+  if (isDemoMode) done(back, false, DEMO_MESSAGE);
+  let result: { ok: boolean; message: string };
+  try {
+    const ctx = await getSalesContext();
+    result = await ctx.approvals.sendTestToSelf(str(form, "draftId"), { by: await actor() });
+  } catch (error) {
+    result = { ok: false, message: `The test could not be sent: ${errorMessage(error)}` };
+  }
+  done(back, result.ok, result.message);
+}
+
 export async function setCampaignStatusAction(form: FormData): Promise<void> {
   const id = str(form, "campaignId");
   const back = campaignPath(id);

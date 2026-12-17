@@ -169,6 +169,32 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
               <span className="muted" style={{ fontSize: 12.5 }}>Outlook: set {outlookMissing.join(", ")}.</span>
             )}
           </div>
+          {outlookMissing.length > 0 && (
+            <details className="setup-steps" style={{ margin: "6px 0 10px", fontSize: 13 }}>
+              <summary style={{ cursor: "pointer", fontWeight: 600 }}>How to set up Outlook (about 10 minutes)</summary>
+              <ol style={{ paddingLeft: 18, margin: "8px 0 0", display: "grid", gap: 6 }}>
+                <li>
+                  Go to <span className="mono">entra.microsoft.com</span> → App registrations → New registration. Name it
+                  &ldquo;Market Outreach&rdquo;, choose &ldquo;Accounts in this organizational directory only&rdquo;.
+                </li>
+                <li>
+                  Under Redirect URI choose &ldquo;Web&rdquo; and paste{" "}
+                  <span className="mono">{`${process.env.SALES_APP_URL?.replace(/\/$/, "") ?? "https://your-site"}/api/integrations/mail/outlook/callback`}</span>.
+                </li>
+                <li>
+                  API permissions → Add → Microsoft Graph → Delegated: <span className="mono">offline_access</span>, <span className="mono">openid</span>,{" "}
+                  <span className="mono">email</span>, <span className="mono">User.Read</span>, <span className="mono">Mail.Read</span>,{" "}
+                  <span className="mono">Mail.Send</span>. Then &ldquo;Grant admin consent&rdquo;.
+                </li>
+                <li>Certificates &amp; secrets → New client secret. Copy its <em>Value</em> straight into Vercel; never paste it anywhere else.</li>
+                <li>
+                  In Vercel (Settings → Environment Variables, Production) set <span className="mono">MICROSOFT_CLIENT_ID</span> (Application ID),{" "}
+                  <span className="mono">MICROSOFT_TENANT</span> (Directory ID) and <span className="mono">MICROSOFT_CLIENT_SECRET</span>, then redeploy.
+                </li>
+                <li>Come back here and press Connect Outlook.</li>
+              </ol>
+            </details>
+          )}
           {!ctx.box && <p className="muted" style={{ fontSize: 12.5 }}>SALES_TOKEN_ENCRYPTION_KEY must be set before any mailbox can be connected.</p>}
           <p className="muted" style={{ fontSize: 12.5 }}>
             Only conversations with leads, people you have written to, or threads you are in are read in. Everything else in the

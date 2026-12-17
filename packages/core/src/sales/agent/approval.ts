@@ -240,6 +240,37 @@ export class ApprovalService {
     return { ok: true, draft: after, message: "Saved. It is still waiting for you." };
   }
 
+  /**
+   * Sends a copy of a draft to the owner's own mailbox, from that mailbox, so
+   * they can see exactly how it arrives. Nothing is recorded as sent to the
+   * business, and the draft stays as it was, still waiting for approval.
+   */
+  async sendTestToSelf(id: string, input: { by: string }): Promise<{ ok: boolean; message: string }> {
+    const draft = await this.load(id);
+    if (!draft) return { ok: false, message: "That draft no longer exists." };
+    if (draft.channel !== "email") return { ok: false, message: "Only emails can be sent as a test." };
+    const accounts = await this.repos.sales.integrations.list();
+    const account =
+      (draft.mailboxAccountId ? accounts.find((a) => a.id === draft.mailboxAccountId && a.status === "connected") : undefined) ??
+      accounts.find((a) => (a.provider === "outlook" || a.provider === "gmail") && a.status === "connected");
+    if (!account || !account.accountEmail) return { ok: false, message: "Connect Outlook on the Inbox page first. The test goes from, and to, your own mailbox." };
+    const provider = new MailboxEmailProvider(this.deps, account.id, null, account.provider);
+    const result = await provider.send({
+      to: account.accountEmail,
+      subject: `[Test] ${draft.subject ?? "(no subject)"}`,
+      body: `This is a test copy of the email for ${draft.businessName ?? draft.recipient} (${draft.recipient}). It was sent only to you.\n\n----------\n\n${draft.body}`,
+    });
+    await this.log(
+      result.ok ? "test_sent" : "test_failed",
+      result.ok ? `Sent a test copy of the email for ${draft.recipient} to ${account.accountEmail}.` : `Test copy could not be sent: ${result.error}`,
+      draft,
+      result.ok ? "info" : "warn"
+    );
+    return result.ok
+      ? { ok: true, message: `Test sent to ${account.accountEmail}. Check your inbox; the business was not emailed.` }
+      : { ok: false, message: `The test could not be sent: ${result.error}` };
+  }
+
   async reject(id: string, input: { by: string; reason?: string }): Promise<DecisionResult> {
     const draft = await this.load(id);
     if (!draft) return { ok: false, draft: null, message: "That draft no longer exists." };
