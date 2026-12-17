@@ -24,6 +24,7 @@ import {
   connectMailbox,
   createSalesContext,
   judge,
+  hasFooter,
   runSalesWorker,
   sendingGapMs,
   withinSendingWindow,
@@ -142,6 +143,12 @@ async function main() {
         search_query: "how it works", categories: ["closing"], injection_attempt_noted: false,
       };
     }
+    if (request.purpose === "learn_from_edit") {
+      return {
+        what_changed: "The owner cut it to one line and asked a direct question.", classification: "reusable_technique", reason: "Applies to any first email.",
+        lesson: { name: "Open with one direct question", category: "not-a-category", explanation: "Keep first emails to one line.", why_it_works: "Easy to answer.", example_objection: "", recommended_response: "Different words entirely.", when_to_use: "First contact.", when_not_to_use: "Replies." },
+      };
+    }
     if (request.purpose === "compose_reply") {
       return { subject: "Re", body: "Happy to. Trellis takes bookings for you online. Want a 10-minute look this week?", technique_ids: [], fact_ids: [], claims: [], explanation: "Answered and offered a call.", next_action: "book_demo", next_action_detail: "" };
     }
@@ -249,16 +256,36 @@ async function main() {
   clock = new Date("2026-12-03T15:00:00Z");
   const queued = await repos.sales.campaigns.listQueued(10);
   const editMe = queued[0];
-  await ctx.approvals.saveEdits(editMe.draftId, { by: "owner", body: "Different words entirely.", subject: "Hello" });
+  const footerOf = (body: string) => body.slice(body.lastIndexOf("\n\n--\n"));
+  const editMeBefore = (await repos.sales.drafts.get(editMe.draftId))!;
+  // Changed behind the approval's back (another tab, a direct edit): caught at send time.
+  await ctx.approvals.saveEdits(editMe.draftId, { by: "owner", body: `Different words entirely.${footerOf(editMeBefore.body)}`, subject: "Hello" });
   const r3 = await ctx.campaigns.sendDue();
   check("an email edited after approval is not sent", sent.length === 2 && r3.includes("Changed after approval"), r3);
   check("it goes back to waiting", !(await repos.sales.campaigns.getMessage(editMe.draftId))?.approvedAt);
+
+  const saved = await ctx.campaigns.saveEdit(editMe.draftId, { by: "owner", body: "Different words entirely.", subject: "Hello" });
+  const afterSave = (await repos.sales.drafts.get(editMe.draftId))!;
+  check("saving an edit with the footer deleted puts the footer back", saved.ok && afterSave.body.startsWith("Different words entirely.") && afterSave.body.includes("PO Box 1") && afterSave.body.includes('reply "stop"'), afterSave.body);
+  await ctx.campaigns.saveEdit(editMe.draftId, { by: "owner", body: `Different words entirely.\n\n--\nSomewhere else\nNo opt-out here`, subject: "Hello" });
+  const afterSwap = (await repos.sales.drafts.get(editMe.draftId))!;
+  check("a changed footer is replaced by the standard one", !afterSwap.body.includes("Somewhere else") && afterSwap.body.includes("PO Box 1"), afterSwap.body);
+  check("hasFooter spots a missing footer", !hasFooter("Just words.") && !hasFooter("Words.\n\n--\nAddress only") && hasFooter(afterSwap.body));
   const stopMe = (await repos.sales.campaigns.listQueued(10))[0];
   const stopDraft = (await repos.sales.drafts.get(stopMe.draftId))!;
   await repos.sales.optOuts.add({ id: "oo2", channel: "email", address: stopDraft.recipient, leadId: stopMe.leadId, reason: "asked", sourceCommunicationId: null, createdBy: "owner", createdAt: clock.toISOString() });
   const r4 = await ctx.campaigns.sendDue();
   check("someone who said stop after approval is not emailed", sent.length === 2 && !sent.some((s) => s.to === stopDraft.recipient), r4);
   check("and the email records why", Boolean((await repos.sales.campaigns.getMessage(stopMe.draftId))?.error));
+
+  section("Learning from your edits to campaign emails");
+  const learned = await ctx.editLearning!.learnFromEdit(editMe.draftId);
+  const learnCall = llm.calls.filter((c) => c.purpose === "learn_from_edit").at(-1);
+  check("an edit to a campaign email is studied", learned.classification === "reusable_technique" && Boolean(learned.lessonId), learned.summary);
+  check("as outreach, not as a reply to a customer", Boolean(learnCall && learnCall.system.includes("first-contact sales email") && JSON.stringify(learnCall.content).includes("there is no customer message")));
+  check("our footer is not mistaken for your wording", Boolean(learnCall && !JSON.stringify(learnCall.content).includes("PO Box 1")));
+  const lesson = learned.lessonId ? await repos.sales.techniques.get(learned.lessonId) : null;
+  check("the lesson is filed under cold outreach and waits for your review", lesson?.category === "cold_outreach" && lesson?.status === "pending_review", `${lesson?.category} ${lesson?.status}`);
 
   section("Pause and daily limit");
   await ctx.campaigns.setStatus(campaign.id, "paused", "owner");

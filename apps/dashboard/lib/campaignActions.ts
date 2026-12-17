@@ -113,10 +113,8 @@ export async function editCampaignEmailAction(form: FormData): Promise<void> {
   const back = campaignPath(str(form, "campaignId"));
   if (isDemoMode) done(back, false, DEMO_MESSAGE);
   const ctx = await getSalesContext();
-  const draftId = str(form, "draftId");
-  await ctx.campaigns.unapprove(draftId);
-  const result = await ctx.approvals.saveEdits(draftId, { by: await actor(), body: str(form, "body"), subject: str(form, "subject") || null });
-  done(back, result.ok, result.ok ? "Saved. Approve it when you're happy." : result.message);
+  const result = await ctx.campaigns.saveEdit(str(form, "draftId"), { by: await actor(), body: str(form, "body"), subject: str(form, "subject") || null });
+  done(back, result.ok, result.message);
 }
 
 /** Sends one campaign email to the owner's own mailbox, so they see how it arrives. */
