@@ -540,6 +540,8 @@ export interface LeadFilter {
   researchStatus?: ResearchStatus;
   qualificationStatus?: QualificationStatus;
   campaignId?: string;
+  /** Only leads with an email address on file — who an email campaign can reach. */
+  hasEmail?: boolean;
   /**
    * Maximum rows to return.
    *

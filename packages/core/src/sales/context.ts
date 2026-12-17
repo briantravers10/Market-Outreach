@@ -27,6 +27,7 @@ import { EditLearning } from "./teach/editLearning";
 import { classifyTeachLink, parseTeachInput } from "./teach/inputParser";
 import { LinkUnavailableError, youtubeChannelUploads, type LinkFetchDeps } from "./teach/linkFetch";
 import { errorMessage } from "./util";
+import { CampaignService, type CampaignCrm } from "./outreach/campaigns";
 
 /** Settings key for the name the agent signs replies with. Empty means no sign-off name. */
 export const SENDER_NAME_KEY = "sales_sender_name";
@@ -67,6 +68,8 @@ export interface SalesContext {
   review: LessonReview;
   /** Null when no AI model is connected. */
   editLearning: EditLearning | null;
+  /** Email campaigns: first contact in versions, approval, paced sending, scoring. */
+  campaigns: CampaignService;
   /** Environment, kept for the mailbox OAuth configuration. */
   env: Env;
   http?: SalesHttpTransport;
@@ -90,6 +93,8 @@ export interface SalesContextOptions {
   extraHandlers?: (ctx: Omit<SalesContext, "handlers">) => JobHandlers;
   /** Link reading for tests (stubbed fetch / DNS). */
   links?: LinkFetchDeps;
+  /** The CRM campaigns log to and read won deals from. Omitted: no CRM updates. */
+  campaignCrm?: CampaignCrm | null;
 }
 
 export async function createSalesContext(options: SalesContextOptions): Promise<SalesContext> {
@@ -142,6 +147,7 @@ export async function createSalesContext(options: SalesContextOptions): Promise<
   const teach = new TeachService({ repos: repos.sales, training, instagramConnected, youtubeApiAvailable: Boolean(links.youtubeApiKey), now });
   const review = new LessonReview({ repos: repos.sales, kb, gateway: gateway.llm ? gateway : null, queue });
   const editLearning = gateway.llm ? new EditLearning({ repos: repos.sales, gateway, kb, now }) : null;
+  const campaigns = new CampaignService({ repos, drafts, approvals, comms, queue, agent, gateway, crm: options.campaignCrm ?? null, now });
 
   /** Account and channel listings: tell the submission they finished, so its progress stops waiting. */
   const discovery = (run: (sourceId: string) => Promise<string | { message: string; problem: string }>) => async (job: { payload: Record<string, unknown>; attempts: number; maxAttempts: number }) => {
@@ -158,7 +164,7 @@ export async function createSalesContext(options: SalesContextOptions): Promise<
 
   const base = {
     repos, gateway, queue, fileStore, kb, training, instagramConnected, meta, metaMissing: metaConfig.missing, box, product, comms, agent, drafts, approvals, learning,
-    teach, review, editLearning, env, http: options.http,
+    teach, review, editLearning, campaigns, env, http: options.http,
   };
   const handlers: JobHandlers = {
     process_item: async (job) =>
@@ -210,6 +216,18 @@ export async function createSalesContext(options: SalesContextOptions): Promise<
       if (outcome.kind === "blocked" && !agent) throw new AiUnavailableError(gateway.llmExplanation, "not_configured");
       return outcome.kind === "draft" ? `Draft ${outcome.draft.id} created.` : outcome.message;
     },
+    draft_campaign_email: async (job) => {
+      if (!agent) throw new AiUnavailableError(gateway.llmExplanation, "not_configured");
+      return campaigns.draftEmail({
+        campaignId: String(job.payload.campaignId ?? ""),
+        leadId: String(job.payload.leadId ?? ""),
+        variantKey: String(job.payload.variantKey ?? ""),
+        followUpOf: job.payload.followUpOf ? String(job.payload.followUpOf) : null,
+      });
+    },
+    send_campaign_emails: async () => campaigns.sendDue(),
+    campaign_follow_ups: async () => campaigns.queueFollowUps(),
+    campaign_crm_sync: async () => campaigns.syncCrm(),
     poll_mailbox: async (job) => (await pollMailbox({ repos, box, env, http: options.http, now, queue, comms }, String(job.payload.accountId ?? ""))).message,
     propose_techniques: async () => {
       // Waits in the queue like every other AI job when no model is connected.

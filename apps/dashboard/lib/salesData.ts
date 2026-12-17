@@ -1,6 +1,6 @@
 import "server-only";
 import path from "node:path";
-import { createSalesContext, type SalesContext } from "@market-outreach/core";
+import { createSalesContext, PipedriveCrmAdapter, PipedriveReader, type CampaignCrm, type SalesContext } from "@market-outreach/core";
 import { defaultDbPath } from "@market-outreach/db";
 import { getRepos } from "./data";
 
@@ -11,9 +11,26 @@ import { getRepos } from "./data";
  * time, so a key added or an account connected shows up on the next page load
  * without a redeploy, and the page can never show a stale connection state.
  */
+/**
+ * Campaigns update Pipedrive through the same adapter as the rest of the app,
+ * so its practice/live switch (PIPEDRIVE_LIVE_SYNC) applies here too.
+ */
+function campaignCrm(): CampaignCrm {
+  const repos = getRepos();
+  const adapter = new PipedriveCrmAdapter(repos.crm);
+  const reader = new PipedriveReader();
+  return {
+    pushLead: (lead) => adapter.pushLead(lead),
+    logCall: (leadId, detail) => adapter.logCall(leadId, detail),
+    getRecords: (leadId) => adapter.getRecords(leadId),
+    dealStatus: async (dealId) => (reader.configured && Number.isFinite(Number(dealId)) ? reader.getDealStatus(Number(dealId)) : null),
+  };
+}
+
 export async function getSalesContext(): Promise<SalesContext> {
   return createSalesContext({
     repos: getRepos(),
+    campaignCrm: campaignCrm(),
     // Next to the SQLite file in development (data/uploads, gitignored).
     // Ignored on Vercel, where only Supabase Storage is used.
     localUploadRoot: path.join(path.dirname(defaultDbPath()), "uploads"),

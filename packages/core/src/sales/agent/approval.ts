@@ -133,6 +133,12 @@ export class ApprovalService {
 
     // Choose how it goes: the mailbox the customer wrote to, or the configured fallback.
     let provider: MailboxEmailProvider | null = null;
+    // First-contact campaign email goes from the owner's own mailbox. The
+    // fallback provider (Resend) is for people who already know us, and its
+    // terms forbid cold email, so a campaign draft with no mailbox is refused.
+    if (draft.channel === "email" && draft.context.campaignId && !draft.mailboxAccountId) {
+      return { ok: false, draft, message: "Campaign emails go from your own mailbox. Connect Outlook on the Inbox page; nothing was sent." };
+    }
     if (draft.channel === "email" && draft.mailboxAccountId) {
       const account = await this.repos.sales.integrations.get(draft.mailboxAccountId);
       if (!account || account.status !== "connected") {
@@ -142,7 +148,8 @@ export class ApprovalService {
           message: `This reply has to go from ${account?.accountEmail ?? "the mailbox the customer wrote to"}, which is not connected. Reconnect it on the Inbox page, then send — it was not sent from another address.`,
         };
       }
-      const inboundMeta = draft.inboundCommunicationId ? await this.repos.sales.messageMeta.get(draft.inboundCommunicationId) : null;
+      const threadOf = draft.inboundCommunicationId ?? draft.context.replyToCommunicationId ?? null;
+      const inboundMeta = threadOf ? await this.repos.sales.messageMeta.get(threadOf) : null;
       provider = new MailboxEmailProvider(
         this.deps,
         account.id,

@@ -57,6 +57,7 @@ export const NAV_SECTIONS: NavSection[] = [
     icon: "inbox",
     tabs: [
       { href: "/sales/inbox", label: "Replies & drafts" },
+      { href: "/sales/campaigns", label: "Campaigns" },
       { href: "/outreach", label: "Email & SMS setup" },
     ],
   },

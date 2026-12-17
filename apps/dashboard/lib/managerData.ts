@@ -80,6 +80,7 @@ export function getAiManager(assistantName?: string): AiManager {
       leads: repos.leads,
     }),
     pipedrive,
+    campaigns: isDemoMode ? null : async () => (await import("./salesData")).getSalesContext().then((ctx) => ctx.campaigns),
     // The demo's database is a read-only snapshot, so the Manager answers
     // questions but records nothing and refuses to change anything.
     persist: !isDemoMode,

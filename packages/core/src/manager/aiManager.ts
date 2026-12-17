@@ -55,6 +55,8 @@ export interface AiManagerDeps {
   comms?: import("../comms/commsService").CommsService | null;
   contacts?: import("../comms/contactResolver").ContactResolver | null;
   pipedrive?: import("../crm/pipedriveReader").PipedriveReader | null;
+  /** Email campaigns, built on demand (the sales services are created per request). */
+  campaigns?: (() => Promise<import("../sales/outreach/campaigns").CampaignService>) | null;
   composer?: import("../comms/composer").MessageComposer | null;
 }
 
@@ -151,6 +153,7 @@ export class AiManager {
       comms: this.deps.comms ?? null,
       contacts: this.deps.contacts ?? null,
       pipedrive: this.deps.pipedrive ?? null,
+      campaigns: this.deps.campaigns ?? null,
       composer: this.deps.composer ?? null,
       now: this.now,
       conversationId: conversation.id,
@@ -375,6 +378,7 @@ export class AiManager {
       comms: this.deps.comms ?? null,
       contacts: this.deps.contacts ?? null,
       pipedrive: this.deps.pipedrive ?? null,
+      campaigns: this.deps.campaigns ?? null,
       composer: this.deps.composer ?? null,
       now: this.now,
       conversationId: conversation.id,

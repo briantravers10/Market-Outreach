@@ -247,6 +247,52 @@ interface RawCompose {
   next_action_detail: string;
 }
 
+/** What the writer needs for one campaign email. */
+export interface OutreachInput {
+  lead: LeadSnapshot;
+  contactName: string | null;
+  approach: { name: string; approach: string };
+  /** For a follow-up: the first email, so this one builds on it rather than repeating it. */
+  followUp?: { subject: string | null; body: string } | null;
+}
+
+export interface ComposedOutreach {
+  subject: string;
+  body: string;
+  techniques: SalesTechnique[];
+  facts: ProductKnowledgeEntry[];
+  explanation: string;
+  warnings: string[];
+  model: string;
+  productKnowledgeEmpty: boolean;
+}
+
+function outreachSystem(senderName: string | null): string {
+  return `You write first-contact sales emails on behalf of the owner of Trellis, a booking and client-management platform for small service businesses. A human reads and approves every email before it is sent. The reader has never heard from us.
+
+How to write:
+- One real person writing to another, about their business specifically. Use what our research found about them (how they take bookings, their website) only when it is given, and never pretend to have visited them or to know more than you were told.
+- Short: 50–110 words, two or three short paragraphs, no bullet lists, no images, no links unless a product fact provides one.
+- One clear, low-pressure ask at the end (for example whether they would like a quick look). No fake urgency, flattery, hype, or clichés ("I hope this finds you well", "quick question" as a subject).
+- Subject: under 7 words, plain, specific to them, no clickbait, no ALL CAPS, no "Re:" or "Fwd:".
+- Follow the APPROACH you are given for this email. Every email in the same version follows the same approach, so the approaches can be compared fairly.
+- ${senderName ? `Sign off as ${senderName}.` : "Do not invent a name or signature; end the message without a sign-off name."}
+- Do NOT write an unsubscribe or opt-out line and do not write a postal address: one is added automatically underneath.
+
+What you may say about Trellis:
+- ONLY what is in the <product_facts> provided. Never invent features, prices, discounts, free trials, guarantees, results, statistics or customer names. If the approach asks for something the facts do not support (for example a case study with no customer facts), write the closest honest version without the unsupported claim and say so in explanation.
+- List every factual claim about Trellis in "claims" with the id of the fact supporting it ("" if none — which means you should not make it).
+
+How to use the owner's preferences and techniques:
+- <owner_preferences> override the style guidance above, never the rules about facts and honesty. Include the ids you followed in technique_ids.
+- <techniques> are approved approaches; adapt them, never paste them, never name them. Report ids you used in technique_ids, fact ids in fact_ids.
+
+explanation: two sentences for the owner on how this email follows the approach and what you left out.
+next_action: "follow_up_later". next_action_detail: "".
+
+${UNTRUSTED_CONTENT_RULE}`;
+}
+
 export interface ResponseAgentDeps {
   gateway: AiGateway;
   kb: KnowledgeBase;
@@ -276,6 +322,97 @@ function conversationBlock(input: AgentInput): string {
 
 export class ResponseAgent {
   constructor(private readonly deps: ResponseAgentDeps) {}
+
+  /** A first-contact (or follow-up) campaign email. Never sends. */
+  async composeOutreach(input: OutreachInput, refId?: string): Promise<ComposedOutreach> {
+    const lead = input.lead;
+    const query = `first contact ${lead.industry} ${input.approach.name}: ${input.approach.approach}`.slice(0, 400);
+    const found = await this.deps.kb.search(query, { approvedOnly: true, channel: "email", limit: 4 });
+    const preferences = await this.deps.kb.approvedStyle("email");
+    const techniques = found.results.filter((r) => r.score > 0.05 && r.item.category !== "communication_style").map((r) => r.item);
+    const facts = await this.deps.product.factsFor(`${query}. ${lead.industry} booking`);
+
+    const factsText = facts.length
+      ? facts.map((f) => `<fact id="${f.id}" section="${PRODUCT_SECTION_LABELS[f.section]}">\n${f.title}\n${f.body}\n</fact>`).join("\n")
+      : "(The product knowledge base is EMPTY. State no features, prices, offers or claims about Trellis beyond it being a booking and client-management platform for small businesses.)";
+    const sections = [
+      `Recipient: ${input.contactName ?? "(name unknown — greet the business, not a made-up person)"} <${lead.email ?? ""}>`,
+      wrapUntrusted("what our research found about them", describeLead(lead, lead.businessName), 4000),
+      `APPROACH for this version — "${input.approach.name}":\n${input.approach.approach.slice(0, 1500)}`,
+      `<product_facts>\n${factsText}\n</product_facts>`,
+      `<owner_preferences>\n${
+        preferences.length
+          ? preferences.map((p) => `<preference id="${p.id}">\n${p.name}: ${p.explanation}${p.recommendedResponse ? `\nFor example: ${p.recommendedResponse}` : ""}\n</preference>`).join("\n")
+          : "(none set)"
+      }\n</owner_preferences>`,
+      `<techniques>\n${
+        techniques.length
+          ? techniques.map((t) => `<technique id="${t.id}">\nName: ${t.name} (${CATEGORY_LABELS[t.category]})\nWhat: ${t.explanation}\nExample: ${t.recommendedResponse}\nDo NOT use when: ${t.whenNotToUse || "—"}\n</technique>`).join("\n")
+          : "(none)"
+      }\n</techniques>`,
+    ];
+    if (input.followUp) {
+      sections.push(
+        `This is a FOLLOW-UP. They did not reply to the first email below. Write a shorter (30–70 words), friendly nudge that adds one new, useful point and does not repeat it or guilt them. Use the subject "Re: " plus the first email's subject.\nFirst email:\nSubject: ${input.followUp.subject ?? ""}\n"""\n${input.followUp.body.slice(0, 3000)}\n"""`
+      );
+    }
+    sections.push("Write the email.");
+
+    const system = outreachSystem(this.deps.senderName ?? null);
+    const run = (extra: string | null) =>
+      this.deps.gateway.generateJson<RawCompose>(
+        {
+          purpose: input.followUp ? "compose_follow_up" : "compose_outreach",
+          system,
+          content: [{ type: "text" as const, text: extra ? `${sections.join("\n\n")}\n\n${extra}` : sections.join("\n\n") }],
+          schema: COMPOSE_SCHEMA as unknown as Record<string, unknown>,
+          effort: "medium",
+          maxTokens: 4000,
+        },
+        refId
+      );
+
+    const factIds = new Set(facts.map((f) => f.id));
+    const offersText = facts.filter((f) => f.section === "approved_offers" || f.section === "approved_claims" || f.section === "pricing").map((f) => `${f.title}\n${f.body}`).join("\n");
+    const allFactsText = facts.map((f) => `${f.title}\n${f.body}`).join("\n");
+    const ground = (raw: RawCompose) =>
+      checkGrounding({
+        draft: raw.body,
+        factsText: allFactsText,
+        offersText,
+        conversationText: [describeLead(lead, lead.businessName), input.followUp?.body ?? ""].join("\n"),
+        claims: (raw.claims ?? []).map((c) => ({ claim: c.claim, factId: c.fact_id && factIds.has(c.fact_id) ? c.fact_id : null })),
+        channel: "email",
+      });
+
+    let result = await run(null);
+    let check = ground(result.data);
+    if (!check.ok) {
+      const retry = await run(
+        `Your previous attempt had these problems. Rewrite it so none remain:\n- ${check.problems.join("\n- ")}\n\nPrevious attempt:\n"""\n${result.data.body}\n"""`
+      );
+      const retryCheck = ground(retry.data);
+      if (retryCheck.problems.length <= check.problems.length) {
+        result = retry;
+        check = retryCheck;
+      }
+    }
+    const raw = result.data;
+    const offered = [...techniques, ...preferences];
+    const warnings = [...check.problems];
+    if (facts.length === 0) warnings.push("Trellis product knowledge is empty, so this email states no product facts. Add them under Teach AI, Product facts.");
+    const subject = (raw.subject ?? "").trim() || (input.followUp?.subject ? `Re: ${input.followUp.subject.replace(/^re:\s*/i, "")}` : `${lead.businessName} bookings`);
+    return {
+      subject: subject.slice(0, 150),
+      body: raw.body.trim(),
+      techniques: offered.filter((t) => (raw.technique_ids ?? []).includes(t.id)),
+      facts: facts.filter((f) => (raw.fact_ids ?? []).includes(f.id) || (raw.claims ?? []).some((c) => c.fact_id === f.id)),
+      explanation: raw.explanation ?? "",
+      warnings,
+      model: result.model,
+      productKnowledgeEmpty: facts.length === 0,
+    };
+  }
 
   async analyze(input: AgentInput, refId?: string): Promise<Analysis> {
     const text = [

@@ -38,14 +38,20 @@ export default async function HomePage() {
   const ctx = await safe(() => getSalesContext(), null);
   const weekAgo = new Date(Date.now() - 7 * 86_400_000).toISOString();
 
-  const [draftsWaiting, lessonsToReview, managerAsks, stats, sentThisWeek, ai, mailboxes] = await Promise.all([
-    safe(() => repos.sales.drafts.count({ status: ["pending", "approved", "send_failed"] }), 0),
+  const [draftsWaiting, lessonsToReview, managerAsks, stats, sentThisWeek, ai, mailboxes, campaignWaiting] = await Promise.all([
+    safe(() => repos.sales.drafts.count({ status: ["pending", "approved", "send_failed"], campaign: "exclude" }), 0),
     safe(() => repos.sales.techniques.count({ status: "pending_review" }), 0),
     safe(async () => (await repos.managerActions.list({ status: "pending_approval", limit: 50 })).length, 0),
     safe(() => repos.leads.summaryStats(), null),
     safe(() => repos.sales.drafts.count({ status: "sent", since: weekAgo }), 0),
     safe(async () => (ctx ? await ctx.gateway.status() : null), null),
     safe(() => listMailboxes(repos), []),
+    safe(async () => {
+      if (!ctx) return 0;
+      const open = await repos.sales.campaigns.list({ status: ["drafting", "ready", "sending", "paused"], limit: 20 });
+      const counts = await Promise.all(open.map((c) => ctx.campaigns.progress(c.id).then((p) => p.waiting)));
+      return counts.reduce((a, b) => a + b, 0);
+    }, 0),
   ]);
 
   const todos: Todo[] = [
@@ -54,6 +60,13 @@ export default async function HomePage() {
       text: draftsWaiting === 1 ? "reply is ready for you to check" : "replies are ready for you to check",
       detail: "The AI drafted these. Nothing is sent until you approve.",
       href: "/sales/inbox",
+      action: "Review",
+    },
+    {
+      count: campaignWaiting,
+      text: campaignWaiting === 1 ? "campaign email is ready for you to approve" : "campaign emails are ready for you to approve",
+      detail: "New outreach the AI wrote. Approve them one by one or all at once.",
+      href: "/sales/campaigns",
       action: "Review",
     },
     {

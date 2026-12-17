@@ -1,5 +1,9 @@
 import { randomUUID } from "node:crypto";
 import type {
+  CampaignMessage,
+  CampaignRepository,
+  EmailCampaignStatus,
+  OutreachCampaign,
   AiUsageRecord,
   AiUsageRepository,
   DraftRepository,
@@ -914,10 +918,11 @@ class SqlDraftRepository implements DraftRepository {
   }
 
   async list(
-    filter: { status?: DraftStatus | DraftStatus[]; leadId?: string; inboundCommunicationId?: string; limit?: number } = {}
+    filter: { status?: DraftStatus | DraftStatus[]; leadId?: string; inboundCommunicationId?: string; limit?: number; campaign?: "exclude" | "only" } = {}
   ): Promise<SalesDraft[]> {
     const clauses: string[] = [];
     const params: Record<string, unknown> = {};
+    if (filter.campaign) clauses.push(`${filter.campaign === "exclude" ? "NOT " : ""}EXISTS (SELECT 1 FROM sales_campaign_messages m WHERE m.draft_id = sales_drafts.id)`);
     if (filter.status) {
       const statuses = Array.isArray(filter.status) ? filter.status : [filter.status];
       clauses.push(`status IN (${inList(statuses, params, "st")})`);
@@ -937,9 +942,10 @@ class SqlDraftRepository implements DraftRepository {
     return rows.map((r) => this.map(r));
   }
 
-  async count(filter: { status?: DraftStatus | DraftStatus[]; since?: string } = {}): Promise<number> {
+  async count(filter: { status?: DraftStatus | DraftStatus[]; since?: string; campaign?: "exclude" | "only" } = {}): Promise<number> {
     const clauses: string[] = [];
     const params: Record<string, unknown> = {};
+    if (filter.campaign) clauses.push(`${filter.campaign === "exclude" ? "NOT " : ""}EXISTS (SELECT 1 FROM sales_campaign_messages m WHERE m.draft_id = sales_drafts.id)`);
     if (filter.status) {
       const statuses = Array.isArray(filter.status) ? filter.status : [filter.status];
       clauses.push(`status IN (${inList(statuses, params, "st")})`);
@@ -1370,6 +1376,142 @@ class SqlSalesLeadLookup implements SalesLeadLookup {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Email campaigns
+// ---------------------------------------------------------------------------
+
+const CAMPAIGN_SPEC: readonly ColumnSpec[] = [
+  ["id", "id", "text"],
+  ["name", "name", "text"],
+  ["status", "status", "text"],
+  ["audience", "audience", "json"],
+  ["variants", "variants", "json"],
+  ["settings", "settings", "json"],
+  ["round", "round", "int"],
+  ["previousCampaignId", "previous_campaign_id", "text"],
+  ["createdBy", "created_by", "text"],
+  ["note", "note", "text"],
+  ["report", "report", "json"],
+  ["createdAt", "created_at", "text"],
+  ["updatedAt", "updated_at", "text"],
+  ["startedAt", "started_at", "text"],
+  ["finishedAt", "finished_at", "text"],
+];
+
+const CAMPAIGN_MESSAGE_SPEC: readonly ColumnSpec[] = [
+  ["draftId", "draft_id", "text"],
+  ["campaignId", "campaign_id", "text"],
+  ["variantKey", "variant_key", "text"],
+  ["leadId", "lead_id", "text"],
+  ["step", "step", "text"],
+  ["followUpOf", "follow_up_of", "text"],
+  ["approvedAt", "approved_at", "text"],
+  ["approvedBy", "approved_by", "text"],
+  ["approvedHash", "approved_hash", "text"],
+  ["sentAt", "sent_at", "text"],
+  ["error", "error", "text"],
+  ["createdAt", "created_at", "text"],
+];
+
+class SqlCampaignRepository implements CampaignRepository {
+  constructor(private readonly db: SqlClient) {}
+
+  private map(row: unknown): OutreachCampaign {
+    const c = fromRow<OutreachCampaign>(CAMPAIGN_SPEC, row as Record<string, unknown>);
+    c.variants = Array.isArray(c.variants) ? c.variants : [];
+    return c;
+  }
+
+  private mapMessage(row: unknown): CampaignMessage {
+    return fromRow<CampaignMessage>(CAMPAIGN_MESSAGE_SPEC, row as Record<string, unknown>);
+  }
+
+  async create(campaign: OutreachCampaign): Promise<OutreachCampaign> {
+    await this.db.prepare(insertSql("sales_campaigns", CAMPAIGN_SPEC)).run(toRow(CAMPAIGN_SPEC, campaign));
+    return campaign;
+  }
+
+  async update(campaign: OutreachCampaign): Promise<OutreachCampaign> {
+    await this.db.prepare(updateSql("sales_campaigns", CAMPAIGN_SPEC)).run(toRow(CAMPAIGN_SPEC, campaign));
+    return campaign;
+  }
+
+  async get(id: string): Promise<OutreachCampaign | null> {
+    const row = await this.db.prepare("SELECT * FROM sales_campaigns WHERE id = ?").get(id);
+    return row ? this.map(row) : null;
+  }
+
+  async list(filter: { status?: EmailCampaignStatus | EmailCampaignStatus[]; limit?: number } = {}): Promise<OutreachCampaign[]> {
+    const params: Record<string, unknown> = {};
+    const statuses = filter.status === undefined ? [] : Array.isArray(filter.status) ? filter.status : [filter.status];
+    const where = statuses.length ? `WHERE status IN (${inList(statuses, params, "s")})` : "";
+    const rows = await this.db
+      .prepare(`SELECT * FROM sales_campaigns ${where} ORDER BY created_at DESC LIMIT ${clampLimit(filter.limit, 100)}`)
+      .all(params);
+    return rows.map((r) => this.map(r));
+  }
+
+  async addMessage(message: CampaignMessage): Promise<CampaignMessage> {
+    await this.db.prepare(insertSql("sales_campaign_messages", CAMPAIGN_MESSAGE_SPEC)).run(toRow(CAMPAIGN_MESSAGE_SPEC, message));
+    return message;
+  }
+
+  async updateMessage(message: CampaignMessage): Promise<CampaignMessage> {
+    await this.db
+      .prepare(updateSql("sales_campaign_messages", CAMPAIGN_MESSAGE_SPEC, "draft_id"))
+      .run(toRow(CAMPAIGN_MESSAGE_SPEC, message));
+    return message;
+  }
+
+  async getMessage(draftId: string): Promise<CampaignMessage | null> {
+    const row = await this.db.prepare("SELECT * FROM sales_campaign_messages WHERE draft_id = ?").get(draftId);
+    return row ? this.mapMessage(row) : null;
+  }
+
+  async listMessages(campaignId: string): Promise<CampaignMessage[]> {
+    const rows = await this.db
+      .prepare("SELECT * FROM sales_campaign_messages WHERE campaign_id = ? ORDER BY created_at, draft_id")
+      .all(campaignId);
+    return rows.map((r) => this.mapMessage(r));
+  }
+
+  async messagesForLead(leadId: string): Promise<CampaignMessage[]> {
+    const rows = await this.db
+      .prepare("SELECT * FROM sales_campaign_messages WHERE lead_id = ? ORDER BY created_at DESC")
+      .all(leadId);
+    return rows.map((r) => this.mapMessage(r));
+  }
+
+  async listQueued(limit: number): Promise<CampaignMessage[]> {
+    const rows = await this.db
+      .prepare(
+        `SELECT * FROM sales_campaign_messages WHERE approved_at IS NOT NULL AND sent_at IS NULL AND error IS NULL
+         ORDER BY approved_at, created_at LIMIT ${clampLimit(limit, 50)}`
+      )
+      .all();
+    return rows.map((r) => this.mapMessage(r));
+  }
+
+  async countSentSince(since: string): Promise<number> {
+    const row = (await this.db.prepare("SELECT COUNT(*) AS n FROM sales_campaign_messages WHERE sent_at >= ?").get(since)) as
+      | { n: number | string }
+      | undefined;
+    return Number(row?.n ?? 0);
+  }
+
+  async listAwaitingFollowUp(before: string, limit: number): Promise<CampaignMessage[]> {
+    const rows = await this.db
+      .prepare(
+        `SELECT m.* FROM sales_campaign_messages m
+         WHERE m.step = 'first' AND m.sent_at IS NOT NULL AND m.sent_at < @before
+           AND NOT EXISTS (SELECT 1 FROM sales_campaign_messages f WHERE f.follow_up_of = m.draft_id)
+         ORDER BY m.sent_at LIMIT ${clampLimit(limit, 50)}`
+      )
+      .all({ before });
+    return rows.map((r) => this.mapMessage(r));
+  }
+}
+
 export function createSalesRepositories(db: SqlClient): SalesRepositories {
   return {
     training: new SqlTrainingRepository(db),
@@ -1386,5 +1528,6 @@ export function createSalesRepositories(db: SqlClient): SalesRepositories {
     activity: new SqlSalesActivityRepository(db),
     leads: new SqlSalesLeadLookup(db),
     submissions: new SqlTeachSubmissionRepository(db),
+    campaigns: new SqlCampaignRepository(db),
   };
 }

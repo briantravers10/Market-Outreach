@@ -16,7 +16,7 @@ async function navCounts(): Promise<NavCounts> {
     const sales = getRepos().sales;
     const [lessonsToReview, draftsWaiting] = await Promise.all([
       sales.techniques.count({ status: "pending_review" }),
-      sales.drafts.count({ status: ["pending", "approved", "send_failed"] }),
+      sales.drafts.count({ status: ["pending", "approved", "send_failed"], campaign: "exclude" }),
     ]);
     return { lessonsToReview, draftsWaiting };
   } catch {
