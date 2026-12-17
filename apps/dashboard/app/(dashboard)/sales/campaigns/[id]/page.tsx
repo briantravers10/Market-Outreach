@@ -10,6 +10,7 @@ import {
   dismissCampaignRoundAction,
   editCampaignEmailAction,
   removeCampaignEmailAction,
+  sendCampaignTestAction,
   setCampaignStatusAction,
   unapproveCampaignEmailAction,
   writeCampaignReportAction,
@@ -362,6 +363,9 @@ export default async function CampaignPage({
                                     Take back approval
                                   </button>
                                 ) : null}
+                                <button type="submit" formAction={sendCampaignTestAction} className="btn btn-secondary" disabled={disabled}>
+                                  Send a test to me
+                                </button>
                                 <button type="submit" formAction={removeCampaignEmailAction} className="btn btn-danger" disabled={disabled}>
                                   Remove
                                 </button>

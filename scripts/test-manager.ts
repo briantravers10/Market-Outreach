@@ -779,6 +779,58 @@ async function main() {
   }
 
   // =========================================================================
+  section("25. No made-up businesses on the real database");
+  // =========================================================================
+  const realDbManager = new ProspectingManager({
+    repos,
+    discovery: new MockDiscoveryProvider(),
+    enrichment: new MockEnrichmentProvider(),
+    reasoning: new MockReasoningProvider(),
+    crm: new PipedriveCrmAdapter(repos.crm),
+    scoringConfig: getScoringConfig(),
+    territories: getTerritories(),
+    allowSampleData: false,
+  });
+  check("a sample source on the real database is flagged", realDbManager.searchUnavailable);
+  check("the local test manager may still use sample data", !prospecting.searchUnavailable);
+  const cityRows = (await repos.leads.groupCount("city", {})).filter((c) => c.value).sort((a, b) => b.count - a.count);
+  const someCity = cityRows[0]?.value ?? "Miami";
+  const toolCtx = {
+    repos,
+    manager: realDbManager,
+    commandParser: new DeterministicCommandParser(),
+    now: () => new Date(),
+    conversationId: null,
+    messageId: null,
+    focusAgentId: null,
+  } as never;
+  const campaignsBefore = (await repos.campaigns.list()).length;
+  const leadsBefore = await repos.leads.count({});
+  const startResult = await findTool("start_work")!.run({ request: `find 20 businesses in ${someCity}` }, toolCtx);
+  check("start_work says it can't search the web and won't invent businesses",
+    /can't search the web/.test(startResult.speech) && /won't add made-up/.test(startResult.speech), startResult.speech);
+  check("start_work answers from the existing leads", /You have [\d,]+ businesses in /.test(startResult.speech), startResult.speech);
+  check("start_work created no campaign", (await repos.campaigns.list()).length === campaignsBefore);
+  const findResult = await findTool("find_leads")!.run({ request: `who are the best leads in ${someCity}` }, toolCtx);
+  const expected = await repos.leads.count({ city: someCity });
+  check("find_leads gives the real count", findResult.speech.includes(`You have ${expected.toLocaleString()} businesses in ${someCity}`), findResult.speech);
+  check("find_leads lists the strongest matches", /The strongest:\n•/.test(findResult.speech), findResult.speech);
+  check("find_leads doesn't carry the no-web note", !/can't search the web/.test(findResult.speech));
+  const nothingFound = await findTool("find_leads")!.run({ request: "find hair salons in Zzyzxville" }, toolCtx);
+  check("find_leads with no town or trade asks for one, or says nothing matched",
+    /Tell me a trade and a town|There are no/.test(nothingFound.speech), nothingFound.speech);
+  check("find_leads is a low-risk tool", findTool("find_leads")!.risk === "low");
+  const sampleTask = await prospecting.assignTask("find 5 barbers in Miami", new DeterministicCommandParser());
+  if (sampleTask.jobs[0]) {
+    const refused = await realDbManager.runJob(sampleTask.jobs[0]);
+    check("runJob refuses to add sample businesses to the real database",
+      refused.outcome === "human_review" && refused.leadsCreated === 0, JSON.stringify(refused).slice(0, 200));
+  } else {
+    check("a job exists to test runJob with", false, sampleTask.parsed.clarification ?? "no job");
+  }
+  check("no leads were added", (await repos.leads.count({})) === leadsBefore);
+
+  // =========================================================================
   console.log(`\n${"=".repeat(60)}`);
   console.log(`${passed} passed, ${failed} failed`);
   if (failed > 0) {

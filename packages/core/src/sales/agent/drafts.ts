@@ -322,6 +322,20 @@ export class DraftService {
     }
   }
 
+  /** The most recent campaign email sent to this lead, if any: what their message is most likely answering. */
+  private async campaignAnswered(leadId: string): Promise<DraftContext["answersCampaign"]> {
+    try {
+      const sent = (await this.sales.campaigns.messagesForLead(leadId)).filter((m) => m.sentAt).sort((a, b) => (b.sentAt ?? "").localeCompare(a.sentAt ?? ""));
+      if (!sent[0]) return null;
+      const campaign = await this.sales.campaigns.get(sent[0].campaignId);
+      if (!campaign) return null;
+      const variant = campaign.variants.find((v) => v.key === sent[0].variantKey);
+      return { campaignId: campaign.id, campaignName: campaign.name, variantKey: sent[0].variantKey, variantName: variant?.name ?? "", step: sent[0].step };
+    } catch {
+      return null; // a label only; never block a reply over it
+    }
+  }
+
   private async save(args: {
     inbound: Communication | null;
     threadKey: string;
@@ -363,8 +377,10 @@ export class DraftService {
       communicationId = communication.id;
     }
 
+    const answersCampaign = !args.practice && inbound && args.lead ? await this.campaignAnswered(args.lead.id) : null;
     const context: DraftContext = {
       practice: args.practice,
+      answersCampaign,
       inboundSubject: input.subject,
       inboundBody: input.body.slice(0, 20_000),
       inboundFrom: input.from,

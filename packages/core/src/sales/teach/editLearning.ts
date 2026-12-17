@@ -95,6 +95,21 @@ export class EditLearning {
     if (!meaningfulEdit(draft.originalBody, draft.body)) return { classification: "no_lesson", summary: "No meaningful change.", lessonId: null };
 
     const profile = this.deps.profile ?? TRELLIS_PROFILE;
+    // A campaign email is a first message to a business that has not written
+    // to us; there is no customer message, and the footer (address, opt-out)
+    // is ours, not the owner's wording, so it is left out of the comparison.
+    const campaign = Boolean(draft.context.campaignId);
+    const followUp = draft.context.campaignStep === "follow_up";
+    const withoutFooter = (text: string) => {
+      const at = text.lastIndexOf("\n\n--\n");
+      return campaign && at >= 0 ? text.slice(0, at).trimEnd() : text;
+    };
+    const before = withoutFooter(draft.originalBody);
+    const after = withoutFooter(draft.body);
+    if (!meaningfulEdit(before, after)) return { classification: "no_lesson", summary: "No meaningful change.", lessonId: null };
+    const situation = campaign
+      ? `The assistant wrote a ${followUp ? "follow-up to a first-contact email that got no reply" : "first-contact sales email to a business that has never heard from us"}; the owner changed it before it was sent. Work out what changed and whether it should shape future outreach emails.`
+      : "The assistant drafted a reply to a customer; the owner changed it before sending. Work out what changed and whether it should shape future replies.";
     const style = await this.deps.repos.techniques.list({ status: "approved", category: "communication_style", limit: 20 });
     const { data } = await this.deps.gateway.generateJson<RawResult>(
       {
@@ -103,7 +118,7 @@ export class EditLearning {
         maxTokens: 1500,
         system: `You help ${profile.businessName}'s sales assistant learn from its owner. ${profile.businessDescription}
 
-The assistant drafted a reply to a customer; the owner changed it before sending. Work out what changed and whether it should shape future replies.
+${situation}
 
 classification:
 - "no_lesson": trivial changes (typos, formatting, a greeting swapped for an equivalent).
@@ -120,9 +135,11 @@ ${UNTRUSTED_CONTENT_RULE}`,
           {
             type: "text",
             text: [
-              wrapUntrusted("customer message", draft.context.inboundBody ?? "(not recorded)", 3000),
-              wrapUntrusted("assistant draft", draft.originalBody, 4000),
-              wrapUntrusted("what the owner sent", draft.body, 4000),
+              campaign
+                ? `To: ${draft.businessName ?? draft.recipient}. This is outreach, not a reply: there is no customer message.`
+                : wrapUntrusted("customer message", draft.context.inboundBody ?? "(not recorded)", 3000),
+              wrapUntrusted("assistant draft", before, 4000),
+              wrapUntrusted("what the owner sent", after, 4000),
             ].join("\n\n"),
           },
         ],
@@ -146,7 +163,17 @@ ${UNTRUSTED_CONTENT_RULE}`,
     }
 
     const category: TechniqueCategory =
-      classification === "style_preference" ? "communication_style" : isTechniqueCategory(data.lesson.category) ? data.lesson.category : draft.channel === "sms" ? "text_communication" : "email_communication";
+      classification === "style_preference"
+        ? "communication_style"
+        : isTechniqueCategory(data.lesson.category)
+          ? data.lesson.category
+          : campaign
+            ? followUp
+              ? "follow_ups"
+              : "cold_outreach"
+            : draft.channel === "sms"
+              ? "text_communication"
+              : "email_communication";
     const { technique, created } = await this.deps.kb.addProposed(
       {
         name: data.lesson.name,
@@ -161,7 +188,9 @@ ${UNTRUSTED_CONTENT_RULE}`,
         tags: ["from-your-edit"],
       },
       {
-        sourceLabel: `Your edit to a reply to ${draft.recipientName ?? draft.recipient}`,
+        sourceLabel: campaign
+          ? `Your edit to a campaign email to ${draft.businessName ?? draft.recipient}`
+          : `Your edit to a reply to ${draft.recipientName ?? draft.recipient}`,
         sourceExcerpt: `What changed: ${summary}`.slice(0, 500),
       }
     );

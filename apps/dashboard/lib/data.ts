@@ -42,6 +42,10 @@ export function getManager() {
     crm: new PipedriveCrmAdapter(repos.crm),
     scoringConfig: getScoringConfig(),
     territories: getTerritories(),
+    // Discovery here is a sample-data generator. It may only write to a local
+    // practice database, never the real one, where it would mix invented
+    // businesses in with the real ones imported from open data.
+    allowSampleData: !process.env.DATABASE_URL?.trim(),
   });
 }
 

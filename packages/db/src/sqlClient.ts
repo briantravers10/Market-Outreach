@@ -155,8 +155,19 @@ function getPool(connectionString: string): Pool {
     // multiplexes far more than one connection per client, so a handful per
     // instance is well within what it expects.
     max: 8,
-    idleTimeoutMillis: 10_000,
-    connectionTimeoutMillis: 10_000,
+    // Kept open for a minute rather than ten seconds. The long jobs (website
+    // checks, directory crawls) spend minutes fetching other sites between
+    // writes; with a short idle timeout every write had to open a fresh
+    // connection, and opening one is the slow, failure-prone step.
+    idleTimeoutMillis: 60_000,
+    // Thirty seconds, raised from ten on evidence. Since the project was
+    // restored in December, opening a connection through the pooler takes
+    // 2-8 seconds normally and over 20 when the pooler's pool for this
+    // project is starting cold. The pooler's own logs showed a crawl's
+    // connection authenticate 26 seconds in, after we had already given up
+    // twice at 10. Every run of both long jobs was failing that way.
+    connectionTimeoutMillis: 30_000,
+    keepAlive: true,
     // TLS for anything remote. Skipped for localhost, which has no certificate
     // and is only ever used for local testing.
     ssl: /(?:localhost|127\.0\.0\.1)/.test(connectionString) ? undefined : { rejectUnauthorized: false },
@@ -191,7 +202,7 @@ export function createPostgresClient(connectionString: string): SqlClient {
   const pool = getPool(connectionString);
 
   /**
-   * One retry, and only when the query provably never ran.
+   * A few retries, and only when the query provably never ran.
    *
    * Two cron jobs firing on the same minute was enough to exhaust the pooler
    * and kill an entire run of work on its very first query — a batch of a
@@ -201,12 +212,15 @@ export function createPostgresClient(connectionString: string): SqlClient {
    * one of them is not a reasonable response to it.
    */
   const withRetry = async <T>(run: () => Promise<T>): Promise<T> => {
-    try {
-      return await run();
-    } catch (error) {
-      if (!isConnectionAcquisitionFailure(error)) throw error;
-      await new Promise((resolve) => setTimeout(resolve, 750));
-      return run();
+    // Up to three tries, with a growing pause, still only when the query provably never ran.
+    const pauses = [1_000, 3_000];
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        return await run();
+      } catch (error) {
+        if (!isConnectionAcquisitionFailure(error) || attempt >= pauses.length) throw error;
+        await new Promise((resolve) => setTimeout(resolve, pauses[attempt]));
+      }
     }
   };
 

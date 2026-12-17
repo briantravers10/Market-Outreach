@@ -24,6 +24,7 @@ import {
   connectMailbox,
   createSalesContext,
   judge,
+  hasFooter,
   runSalesWorker,
   sendingGapMs,
   withinSendingWindow,
@@ -135,6 +136,22 @@ async function main() {
         technique_ids: [], fact_ids: [], claims: [], explanation: "Short question.", next_action: "wait", next_action_detail: "",
       };
     }
+    if (request.purpose === "analyze_message") {
+      return {
+        intent: "question", sentiment: "positive", interest_level: "high", objections: [], buying_signals: ["asked for more"],
+        questions: ["Tell me more"], opt_out_requested: false, opt_out_quote: "", should_reply: true, reason_no_reply: "",
+        search_query: "how it works", categories: ["closing"], injection_attempt_noted: false,
+      };
+    }
+    if (request.purpose === "learn_from_edit") {
+      return {
+        what_changed: "The owner cut it to one line and asked a direct question.", classification: "reusable_technique", reason: "Applies to any first email.",
+        lesson: { name: "Open with one direct question", category: "not-a-category", explanation: "Keep first emails to one line.", why_it_works: "Easy to answer.", example_objection: "", recommended_response: "Different words entirely.", when_to_use: "First contact.", when_not_to_use: "Replies." },
+      };
+    }
+    if (request.purpose === "compose_reply") {
+      return { subject: "Re", body: "Happy to. Trellis takes bookings for you online. Want a 10-minute look this week?", technique_ids: [], fact_ids: [], claims: [], explanation: "Answered and offered a call.", next_action: "book_demo", next_action_detail: "" };
+    }
     return new Error(`unexpected purpose ${request.purpose}`);
   });
   const gateway = await gatewayWith(repos, { llm, capDollars: 20 });
@@ -211,6 +228,14 @@ async function main() {
   const outlook = await connectMailbox({ repos, box: ctx.box, env: ENV, http, now, queue: ctx.queue }, "outlook", "CODE", "https://app.test/cb");
   check("Outlook connects", outlook.provider === "outlook" && outlook.status === "connected");
 
+  section("A test copy to yourself");
+  const testDraft = (await repos.sales.campaigns.listQueued(1))[0];
+  const test = await ctx.approvals.sendTestToSelf(testDraft.draftId, { by: "owner" });
+  check("the test goes to your own address only", test.ok && sent.length === 1 && sent[0].to === "brian@travers.test", test.message);
+  check("marked as a test, naming who it is for", sent[0].subject.startsWith("[Test] ") && sent[0].body.includes("It was sent only to you"));
+  check("the business is not emailed and nothing is marked sent", !(await repos.sales.campaigns.getMessage(testDraft.draftId))?.sentAt && (await repos.sales.drafts.get(testDraft.draftId))?.status === "pending");
+  sent.length = 0;
+
   section("Sending: paced through the day");
   const r1 = await ctx.campaigns.sendDue();
   check("one email goes out", sent.length === 1, r1);
@@ -231,16 +256,36 @@ async function main() {
   clock = new Date("2026-12-03T15:00:00Z");
   const queued = await repos.sales.campaigns.listQueued(10);
   const editMe = queued[0];
-  await ctx.approvals.saveEdits(editMe.draftId, { by: "owner", body: "Different words entirely.", subject: "Hello" });
+  const footerOf = (body: string) => body.slice(body.lastIndexOf("\n\n--\n"));
+  const editMeBefore = (await repos.sales.drafts.get(editMe.draftId))!;
+  // Changed behind the approval's back (another tab, a direct edit): caught at send time.
+  await ctx.approvals.saveEdits(editMe.draftId, { by: "owner", body: `Different words entirely.${footerOf(editMeBefore.body)}`, subject: "Hello" });
   const r3 = await ctx.campaigns.sendDue();
   check("an email edited after approval is not sent", sent.length === 2 && r3.includes("Changed after approval"), r3);
   check("it goes back to waiting", !(await repos.sales.campaigns.getMessage(editMe.draftId))?.approvedAt);
+
+  const saved = await ctx.campaigns.saveEdit(editMe.draftId, { by: "owner", body: "Different words entirely.", subject: "Hello" });
+  const afterSave = (await repos.sales.drafts.get(editMe.draftId))!;
+  check("saving an edit with the footer deleted puts the footer back", saved.ok && afterSave.body.startsWith("Different words entirely.") && afterSave.body.includes("PO Box 1") && afterSave.body.includes('reply "stop"'), afterSave.body);
+  await ctx.campaigns.saveEdit(editMe.draftId, { by: "owner", body: `Different words entirely.\n\n--\nSomewhere else\nNo opt-out here`, subject: "Hello" });
+  const afterSwap = (await repos.sales.drafts.get(editMe.draftId))!;
+  check("a changed footer is replaced by the standard one", !afterSwap.body.includes("Somewhere else") && afterSwap.body.includes("PO Box 1"), afterSwap.body);
+  check("hasFooter spots a missing footer", !hasFooter("Just words.") && !hasFooter("Words.\n\n--\nAddress only") && hasFooter(afterSwap.body));
   const stopMe = (await repos.sales.campaigns.listQueued(10))[0];
   const stopDraft = (await repos.sales.drafts.get(stopMe.draftId))!;
   await repos.sales.optOuts.add({ id: "oo2", channel: "email", address: stopDraft.recipient, leadId: stopMe.leadId, reason: "asked", sourceCommunicationId: null, createdBy: "owner", createdAt: clock.toISOString() });
   const r4 = await ctx.campaigns.sendDue();
   check("someone who said stop after approval is not emailed", sent.length === 2 && !sent.some((s) => s.to === stopDraft.recipient), r4);
   check("and the email records why", Boolean((await repos.sales.campaigns.getMessage(stopMe.draftId))?.error));
+
+  section("Learning from your edits to campaign emails");
+  const learned = await ctx.editLearning!.learnFromEdit(editMe.draftId);
+  const learnCall = llm.calls.filter((c) => c.purpose === "learn_from_edit").at(-1);
+  check("an edit to a campaign email is studied", learned.classification === "reusable_technique" && Boolean(learned.lessonId), learned.summary);
+  check("as outreach, not as a reply to a customer", Boolean(learnCall && learnCall.system.includes("first-contact sales email") && JSON.stringify(learnCall.content).includes("there is no customer message")));
+  check("our footer is not mistaken for your wording", Boolean(learnCall && !JSON.stringify(learnCall.content).includes("PO Box 1")));
+  const lesson = learned.lessonId ? await repos.sales.techniques.get(learned.lessonId) : null;
+  check("the lesson is filed under cold outreach and waits for your review", lesson?.category === "cold_outreach" && lesson?.status === "pending_review", `${lesson?.category} ${lesson?.status}`);
 
   section("Pause and daily limit");
   await ctx.campaigns.setStatus(campaign.id, "paused", "owner");
@@ -261,11 +306,13 @@ async function main() {
   check("three first emails were sent", sentMessages.length === 3);
   const replier = sentMessages[0];
   const replierDraft = (await repos.sales.drafts.get(replier.draftId))!;
-  await repos.communications.create({
-    id: "in-1", channel: "email", direction: "inbound", status: "received", leadId: replier.leadId, destination: replierDraft.recipient,
-    subject: "Re: bookings", body: "Yes, interested — tell me more.", externalId: null, threadId: null, error: null, metadata: {},
-    createdAt: clock.toISOString(), updatedAt: clock.toISOString(),
-  } as never).catch(() => null);
+  const inbound = await ctx.comms.recordInbound({ channel: "email", from: replierDraft.recipient, subject: "Re: bookings", body: "Yes, interested — tell me more." });
+  const replyOutcome = await ctx.drafts.draftReplyToInbound(inbound.id);
+  const replyDraft = replyOutcome.kind === "draft" ? replyOutcome.draft : null;
+  check("their reply gets a drafted answer", Boolean(replyDraft), replyOutcome.kind);
+  check("labelled with the campaign and version it answers", replyDraft?.context.answersCampaign?.campaignId === campaign.id && replyDraft?.context.answersCampaign?.variantKey === replier.variantKey, JSON.stringify(replyDraft?.context.answersCampaign));
+  check("the AI saw the campaign email it is answering", llm.calls.some((c) => c.purpose === "compose_reply" && JSON.stringify(c.content).includes("how do clients book with you today")));
+  check("the reply draft shows in your replies inbox", (await repos.sales.drafts.count({ status: "pending", campaign: "exclude" })) === 1);
   const record = async (kind: SalesOutcome["kind"], leadId: string) =>
     repos.sales.outcomes.record({ id: `${kind}-${leadId}-${Math.random()}`, kind, leadId, threadKey: null, draftId: null, communicationId: null, channel: "email", industry: "barbers", techniqueIds: [], recordedBy: "system", notes: null, occurredAt: clock.toISOString(), createdAt: clock.toISOString() });
   await record("reply_received", replier.leadId);
@@ -280,6 +327,15 @@ async function main() {
   check("none to the person who replied", !follow.some((m) => m.leadId === replier.leadId));
   check("follow-ups wait for approval too", follow.every((m) => !m.approvedAt));
   check("asking again does not write them twice", (await ctx.campaigns.queueFollowUps()) === "No follow-ups due.");
+  const lateReplier = follow[0];
+  for (const q of await repos.sales.campaigns.listQueued(50)) await ctx.campaigns.unapprove(q.draftId); // only the follow-up is in play
+  await ctx.campaigns.approve(campaign.id, { by: "owner", draftIds: [lateReplier.draftId], acknowledged: true });
+  const lateDraft = (await repos.sales.drafts.get(lateReplier.draftId))!;
+  await record("reply_received", lateReplier.leadId);
+  const beforeLate = sent.length;
+  const dropped = await ctx.campaigns.sendDue();
+  check("a follow-up is dropped if they reply after it was approved", sent.length === beforeLate && dropped.includes("follow-up dropped"), dropped);
+  check("and it is cancelled, not left waiting", (await repos.sales.drafts.get(lateDraft.id))?.status === "rejected");
 
   section("Results");
   const results = (await ctx.campaigns.results(campaign.id))!;

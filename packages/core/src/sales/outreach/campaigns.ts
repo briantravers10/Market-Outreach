@@ -181,6 +181,15 @@ export function campaignFooter(postalAddress: string): string {
   return `\n\n--\n${postalAddress.trim()}\nIf you'd rather not hear from me, reply "stop" and I won't email you again.`;
 }
 
+/** Whether an email still ends with our footer: the "--" line, an address and the opt-out line. */
+export function hasFooter(body: string): boolean {
+  const at = body.lastIndexOf("\n\n--\n");
+  if (at < 0) return false;
+  const footer = body.slice(at + 5);
+  const lines = footer.split("\n").map((l) => l.trim()).filter(Boolean);
+  return lines.length >= 2 && /reply "stop"/i.test(footer);
+}
+
 /**
  * Two-proportion z-score for the leader against the runner-up. Returned so the
  * report can say "ahead" versus "clearly ahead" honestly.
@@ -592,6 +601,17 @@ export class CampaignService {
       await this.store.updateMessage({ ...message, approvedAt: null, error: "Removed before sending." });
       return "Removed before sending.";
     }
+    if (message.step === "follow_up" && (await this.hasReplied(message.leadId, draft.recipient))) {
+      // They answered after the follow-up was written: a nudge now would be rude, so it is dropped.
+      await this.store.updateMessage({ ...message, approvedAt: null, approvedBy: null, approvedHash: null, error: "They replied, so the follow-up was not sent." });
+      await this.deps.approvals.reject(draft.id, { by: "system", reason: "They replied before the follow-up went." });
+      return "They replied; follow-up dropped.";
+    }
+    if (!hasFooter(draft.body)) {
+      // Never send first-contact email without the address and the way to opt out.
+      await this.store.updateMessage({ ...message, approvedAt: null, approvedBy: null, approvedHash: null, error: "The footer (address and opt-out line) is missing. Open the email, save it again, then approve it." });
+      return "Footer missing; waiting for a new approval.";
+    }
     if (draft.body.includes(ADDRESS_PLACEHOLDER)) {
       // Written before the postal address was set; never send the placeholder.
       await this.store.updateMessage({ ...message, approvedAt: null, approvedBy: null, approvedHash: null });
@@ -617,6 +637,24 @@ export class CampaignService {
     if (campaign.note?.startsWith("Waiting")) await this.store.update({ ...campaign, note: null, updatedAt: timestamp });
     await this.crmLogSent(draft);
     return `Sent version ${message.variantKey} to ${draft.businessName ?? draft.recipient}.`;
+  }
+
+  /**
+   * Saves the owner's changes to one campaign email. Any footer they left in,
+   * changed or deleted is replaced by the standard one, so the address and
+   * the way to opt out are always there. An approved email goes back to
+   * waiting: the new words have not been approved.
+   */
+  async saveEdit(draftId: string, input: { by: string; body: string; subject?: string | null }): Promise<{ ok: boolean; message: string }> {
+    const message = await this.store.getMessage(draftId);
+    if (!message) return { ok: false, message: "That email is not part of a campaign." };
+    if (message.sentAt) return { ok: false, message: "That email has already gone." };
+    const words = stripFooter(input.body.replace(/\r\n/g, "\n")).trim();
+    if (!words) return { ok: false, message: "The email is empty." };
+    const postal = ((await this.repos.settings.get(SENDER_ADDRESS_KEY)) ?? "").trim();
+    await this.unapprove(draftId);
+    const saved = await this.deps.approvals.saveEdits(draftId, { by: input.by, body: `${words}${campaignFooter(postal || ADDRESS_PLACEHOLDER)}`, subject: input.subject });
+    return saved.ok ? { ok: true, message: "Saved. Approve it when you're happy." } : { ok: false, message: saved.message };
   }
 
   /**
