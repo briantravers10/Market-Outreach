@@ -223,6 +223,15 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
             </p>
           )}
 
+          {selected.context.answersCampaign && (
+            <p className="muted" style={{ fontSize: 12.5, marginTop: 0 }}>
+              Answering your campaign email{selected.context.answersCampaign.step === "follow_up" ? " (follow-up)" : ""}:{" "}
+              <Link href={`/sales/campaigns/${selected.context.answersCampaign.campaignId}`}>{selected.context.answersCampaign.campaignName}</Link>, version{" "}
+              {selected.context.answersCampaign.variantKey}
+              {selected.context.answersCampaign.variantName ? ` (${selected.context.answersCampaign.variantName})` : ""}.
+            </p>
+          )}
+
           {history.length > 0 && (
             <details style={{ marginBottom: 12 }}>
               <summary className="muted" style={{ cursor: "pointer", fontSize: 13 }}>Earlier in this conversation ({history.length})</summary>

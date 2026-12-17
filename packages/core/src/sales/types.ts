@@ -443,6 +443,8 @@ export interface DraftContext {
   campaignStep?: "first" | "follow_up";
   /** A follow-up replies in the thread of this earlier outbound message. */
   replyToCommunicationId?: string | null;
+  /** On a reply draft: the campaign email the person is answering. Display and reporting only. */
+  answersCampaign?: { campaignId: string; campaignName: string; variantKey: string; variantName: string; step: "first" | "follow_up" } | null;
 }
 
 export type OutcomeKind =

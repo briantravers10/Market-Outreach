@@ -135,6 +135,16 @@ async function main() {
         technique_ids: [], fact_ids: [], claims: [], explanation: "Short question.", next_action: "wait", next_action_detail: "",
       };
     }
+    if (request.purpose === "analyze_message") {
+      return {
+        intent: "question", sentiment: "positive", interest_level: "high", objections: [], buying_signals: ["asked for more"],
+        questions: ["Tell me more"], opt_out_requested: false, opt_out_quote: "", should_reply: true, reason_no_reply: "",
+        search_query: "how it works", categories: ["closing"], injection_attempt_noted: false,
+      };
+    }
+    if (request.purpose === "compose_reply") {
+      return { subject: "Re", body: "Happy to. Trellis takes bookings for you online. Want a 10-minute look this week?", technique_ids: [], fact_ids: [], claims: [], explanation: "Answered and offered a call.", next_action: "book_demo", next_action_detail: "" };
+    }
     return new Error(`unexpected purpose ${request.purpose}`);
   });
   const gateway = await gatewayWith(repos, { llm, capDollars: 20 });
@@ -269,11 +279,13 @@ async function main() {
   check("three first emails were sent", sentMessages.length === 3);
   const replier = sentMessages[0];
   const replierDraft = (await repos.sales.drafts.get(replier.draftId))!;
-  await repos.communications.create({
-    id: "in-1", channel: "email", direction: "inbound", status: "received", leadId: replier.leadId, destination: replierDraft.recipient,
-    subject: "Re: bookings", body: "Yes, interested — tell me more.", externalId: null, threadId: null, error: null, metadata: {},
-    createdAt: clock.toISOString(), updatedAt: clock.toISOString(),
-  } as never).catch(() => null);
+  const inbound = await ctx.comms.recordInbound({ channel: "email", from: replierDraft.recipient, subject: "Re: bookings", body: "Yes, interested — tell me more." });
+  const replyOutcome = await ctx.drafts.draftReplyToInbound(inbound.id);
+  const replyDraft = replyOutcome.kind === "draft" ? replyOutcome.draft : null;
+  check("their reply gets a drafted answer", Boolean(replyDraft), replyOutcome.kind);
+  check("labelled with the campaign and version it answers", replyDraft?.context.answersCampaign?.campaignId === campaign.id && replyDraft?.context.answersCampaign?.variantKey === replier.variantKey, JSON.stringify(replyDraft?.context.answersCampaign));
+  check("the AI saw the campaign email it is answering", llm.calls.some((c) => c.purpose === "compose_reply" && JSON.stringify(c.content).includes("how do clients book with you today")));
+  check("the reply draft shows in your replies inbox", (await repos.sales.drafts.count({ status: "pending", campaign: "exclude" })) === 1);
   const record = async (kind: SalesOutcome["kind"], leadId: string) =>
     repos.sales.outcomes.record({ id: `${kind}-${leadId}-${Math.random()}`, kind, leadId, threadKey: null, draftId: null, communicationId: null, channel: "email", industry: "barbers", techniqueIds: [], recordedBy: "system", notes: null, occurredAt: clock.toISOString(), createdAt: clock.toISOString() });
   await record("reply_received", replier.leadId);
@@ -288,6 +300,15 @@ async function main() {
   check("none to the person who replied", !follow.some((m) => m.leadId === replier.leadId));
   check("follow-ups wait for approval too", follow.every((m) => !m.approvedAt));
   check("asking again does not write them twice", (await ctx.campaigns.queueFollowUps()) === "No follow-ups due.");
+  const lateReplier = follow[0];
+  for (const q of await repos.sales.campaigns.listQueued(50)) await ctx.campaigns.unapprove(q.draftId); // only the follow-up is in play
+  await ctx.campaigns.approve(campaign.id, { by: "owner", draftIds: [lateReplier.draftId], acknowledged: true });
+  const lateDraft = (await repos.sales.drafts.get(lateReplier.draftId))!;
+  await record("reply_received", lateReplier.leadId);
+  const beforeLate = sent.length;
+  const dropped = await ctx.campaigns.sendDue();
+  check("a follow-up is dropped if they reply after it was approved", sent.length === beforeLate && dropped.includes("follow-up dropped"), dropped);
+  check("and it is cancelled, not left waiting", (await repos.sales.drafts.get(lateDraft.id))?.status === "rejected");
 
   section("Results");
   const results = (await ctx.campaigns.results(campaign.id))!;

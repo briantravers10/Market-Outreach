@@ -592,6 +592,12 @@ export class CampaignService {
       await this.store.updateMessage({ ...message, approvedAt: null, error: "Removed before sending." });
       return "Removed before sending.";
     }
+    if (message.step === "follow_up" && (await this.hasReplied(message.leadId, draft.recipient))) {
+      // They answered after the follow-up was written: a nudge now would be rude, so it is dropped.
+      await this.store.updateMessage({ ...message, approvedAt: null, approvedBy: null, approvedHash: null, error: "They replied, so the follow-up was not sent." });
+      await this.deps.approvals.reject(draft.id, { by: "system", reason: "They replied before the follow-up went." });
+      return "They replied; follow-up dropped.";
+    }
     if (draft.body.includes(ADDRESS_PLACEHOLDER)) {
       // Written before the postal address was set; never send the placeholder.
       await this.store.updateMessage({ ...message, approvedAt: null, approvedBy: null, approvedHash: null });
