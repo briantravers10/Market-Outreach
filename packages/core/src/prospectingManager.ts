@@ -43,6 +43,12 @@ export interface ProspectingManagerDeps {
   crm: CrmAdapter;
   scoringConfig: ScoringConfig;
   territories: Territory[];
+  /**
+   * Whether made-up sample businesses may be written. True for local
+   * practice databases; false against the real database, where the mock
+   * providers would mix invented businesses in with real ones.
+   */
+  allowSampleData?: boolean;
 }
 
 export interface CreateCampaignInput {
@@ -93,6 +99,16 @@ export class ProspectingManager {
 
   constructor(private readonly deps: ProspectingManagerDeps) {
     this.queue = new JobQueueManager(deps.repos.jobs);
+  }
+
+  /** True when discovery invents sample businesses rather than finding real ones. */
+  get usesSampleData(): boolean {
+    return /^mock/i.test(this.deps.discovery.sourceName ?? "");
+  }
+
+  /** True when this manager may not search for new businesses: sample data on a real database. */
+  get searchUnavailable(): boolean {
+    return this.usesSampleData && this.deps.allowSampleData === false;
   }
 
   private log(agentId: AgentId, summary: string, opts: {
@@ -258,6 +274,16 @@ export class ProspectingManager {
   async runJob(job: Job): Promise<JobRunResult> {
     const campaign = await this.deps.repos.campaigns.getById(job.campaignId);
     if (!campaign || campaign.status !== "running") {
+      return { job, outcome: "human_review", leadsCreated: 0 };
+    }
+    if (this.searchUnavailable) {
+      // Never mix invented businesses into the real lead list.
+      this.log("manager", "Did not run the search: only a sample data source is connected, and this is the real database. Nothing was added.", {
+        action: "search_unavailable",
+        campaignId: job.campaignId,
+        jobId: job.id,
+        level: "human_review",
+      });
       return { job, outcome: "human_review", leadsCreated: 0 };
     }
 

@@ -702,10 +702,73 @@ const revokeInstruction: ManagerTool = {
   },
 };
 
+/**
+ * Answers "find X in Y" from the leads already in the database: real
+ * businesses from published open data. Says plainly that it did not search
+ * for new ones, and what it would take.
+ */
+async function searchExistingLeads(text: string, ctx: ToolContext, options: { explainNoDiscovery: boolean }): Promise<ToolResult> {
+  const parsed = ctx.commandParser.parse(text);
+  const lower = text.toLowerCase();
+  let city = parsed.city;
+  if (!city) {
+    // The parser only knows the configured territories; the lead list holds many more towns.
+    const cities = await ctx.repos.leads.groupCount("city", {});
+    const hit = cities
+      .filter((c) => c.value && c.value.length >= 3 && lower.includes(c.value.toLowerCase()))
+      .sort((a, b) => (b.value?.length ?? 0) - (a.value?.length ?? 0))[0];
+    city = hit?.value ?? null;
+  }
+  const industry = parsed.industryId;
+  const what = parsed.industryLabel?.toLowerCase() ?? "businesses";
+  const where = city ? ` in ${city}` : "";
+  const filter = { city: city ?? undefined, industry: industry ?? undefined };
+  const [total, withEmail] = await Promise.all([ctx.repos.leads.count(filter), ctx.repos.leads.count({ ...filter, hasEmail: true })]);
+  const note = options.explainNoDiscovery
+    ? "I can't search the web for new businesses yet: no live business-data source is connected, and I won't add made-up ones. I searched the real businesses already in your lead list (from published open data) instead. "
+    : "";
+  if (!city && !industry) {
+    return { speech: `${note}Tell me a trade and a town, for example "hair salons in Miami".`, data: { searchedExisting: true } };
+  }
+  if (total === 0) {
+    return {
+      speech: `${note}There are no ${what}${where} in your lead list. Your list covers Florida; adding a new area means importing that area's open data first.`,
+      data: { searchedExisting: true, total: 0, city, industry },
+    };
+  }
+  const top = (await ctx.repos.leads.list({ ...filter, orderBy: "score", limit: 50 }))
+    .filter((l) => l.qualificationStatus !== "DISQUALIFIED")
+    .slice(0, 5);
+  return {
+    speech: `${note}You have ${total.toLocaleString()} ${what}${where}, ${withEmail.toLocaleString()} with an email address. The strongest:\n${top
+      .map((l) => `• ${formatLeadLine(l)}`)
+      .join("\n")}\n\nSay "email the top ${Math.min(50, withEmail) || 50} ${what}${where}" and I'll write a campaign for you to approve.`,
+    data: { searchedExisting: true, total, withEmail, city, industry, leads: top },
+  };
+}
+
+const findLeads: ManagerTool = {
+  name: "find_leads",
+  description:
+    "Search the businesses already in the lead list for a trade and/or town, with counts and the strongest matches. Read-only. Use for 'find hair salons in Miami', 'how many barbers in Tampa do we have', 'who are the best nail salons in Orlando'.",
+  risk: "low",
+  parameters: {
+    type: "object",
+    properties: { request: { type: "string", description: "The owner's request in their words." } },
+    required: ["request"],
+  },
+  describe: (p) => `Search the lead list for: "${str(p.request)}"`,
+  async run(params, ctx) {
+    const text = str(params.request).trim();
+    if (!text) return { speech: "Which trade and town should I look for?" };
+    return searchExistingLeads(text, ctx, { explainNoDiscovery: false });
+  },
+};
+
 const startWork: ManagerTool = {
   name: "start_work",
   description:
-    "Create a prospecting campaign from a natural-language request and queue the work. Use for 'find 50 dog groomers in Miami with no online booking', 'have the Scout look for barbers in Delray'.",
+    "Find businesses from a natural-language request. Use for 'find 50 dog groomers in Miami with no online booking', 'have the Scout look for barbers in Delray', 'find hair salons in Galway'. When no live business-data source is connected it searches the real leads already held and says so; it never invents businesses.",
   risk: "medium",
   parameters: {
     type: "object",
@@ -716,6 +779,11 @@ const startWork: ManagerTool = {
   async run(params, ctx) {
     const text = str(params.request).trim();
     if (!text) return { speech: "What would you like the team to look for?" };
+
+    // Only sample data can be "found" right now, and this is the real
+    // database: search the real businesses already held instead of
+    // inventing new ones.
+    if (ctx.manager.searchUnavailable) return searchExistingLeads(text, ctx, { explainNoDiscovery: true });
 
     const result = await ctx.manager.assignTask(text, ctx.commandParser);
     if (!result.campaign) {
@@ -944,6 +1012,7 @@ const talkToAgent: ManagerTool = {
 // ---------------------------------------------------------------------------
 
 export const MANAGER_TOOLS: ManagerTool[] = [
+  findLeads,
   startEmailCampaign,
   getTeamStatus,
   getAgentDetail,
